@@ -91,14 +91,22 @@ test("automatic colour options and mixed rows share lightweight photos and keep 
   item.variants = values.map(({ position }) => ({ ...item.variants[0], selection: [{ optionPosition: 0, valuePosition: position }] }));
   item.media[1].target = { kind: "value", optionPosition: 0, valuePosition: 0 };
   const blackFile = item.media[1].url.split("/").pop();
-  item.media.push({ url: item.media[1].url.replace(blackFile, "a".repeat(32) + ".jpg"), position: 8, target: { kind: "value", optionPosition: 0, valuePosition: 1 } });
+  const brownPhoto = item.media[1].url.replace(blackFile, "a".repeat(32) + ".jpg");
+  item.media.push({ url: brownPhoto, position: 8, target: { kind: "value", optionPosition: 0, valuePosition: 1 } });
+  // Exercise the original-image fallback without making a request to live storage.
+  await page.route(brownPhoto, route => route.fulfill({
+    contentType: "image/webp",
+    path: new URL("../../assets/catalog-thumbs/" + blackFile + ".w400.webp", import.meta.url).pathname,
+  }));
   await page.route("**/women-checkout/product/SS-1099", route => route.fulfill({ json: { product: item } }));
   await page.goto("/lp/?p=SS-1099");
   const black = page.locator("#lpOptions label").filter({ hasText: "أسود" });
   const brown = page.locator("#lpOptions label").filter({ hasText: "بني" });
   const pink = page.locator("#lpOptions label").filter({ hasText: "وردي" });
   await expect(black.locator("img")).toHaveAttribute("loading", "lazy");
-  await expect(brown.locator("img")).toHaveCount(0);
+  await brown.scrollIntoViewIfNeeded();
+  await expect(brown.locator("img")).toHaveAttribute("src", brownPhoto);
+  await expect.poll(() => brown.locator("img").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
   await expect(pink.locator("img")).toHaveCount(0);
   await black.locator("span").click();
   await expect.poll(() => black.locator("img").evaluate(img => img.currentSrc)).toMatch(/\.w400\.webp$/);
@@ -114,8 +122,12 @@ test("automatic colour options and mixed rows share lightweight photos and keep 
   await mixedBlack.scrollIntoViewIfNeeded();
   await expect.poll(() => mixedBlack.locator("img").evaluate(img => img.currentSrc)).toMatch(/\.w400\.webp$/);
   await expect(mixedBlack.locator("img")).toHaveAttribute("src", "/assets/catalog-thumbs/" + blackFile + ".w400.webp");
-  await expect(page.locator("#lpMixRows .lp-mix-color").filter({ hasText: "بني" }).locator("img")).toHaveCount(0);
-  expect(page.external).toEqual([]);
+  const mixedBrown = page.locator("#lpMixRows .lp-mix-color").filter({ hasText: "بني" });
+  await mixedBrown.scrollIntoViewIfNeeded();
+  await expect(mixedBrown.locator("img")).toHaveAttribute("src", brownPhoto);
+  await expect.poll(() => mixedBrown.locator("img").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+  const original = new URL(brownPhoto);
+  expect(page.external.filter(req => req !== "GET " + original.host + original.pathname)).toEqual([]);
 });
 
 test("old direct black jacket link redirects to two-colour model preserving chosen SKU and ad parameters", async ({ page }) => {
