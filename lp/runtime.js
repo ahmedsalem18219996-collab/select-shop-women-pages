@@ -940,7 +940,8 @@ async function init() {
       const option = product.options[ci], media = liveMedia(product), local = localPhotos();
       for (const val of option.values) {
         const photo = photoSet(colourMedia(media, option.position, val.position)[0]?.url, local);
-        if (photo?.srcset) variantThumbs.set(val.position, photo.small);
+        // Prefer the local derivative; new uploads can use their validated original.
+        if (photo) variantThumbs.set(val.position, photo.small);
       }
     }
     if (!product.options.length) {
