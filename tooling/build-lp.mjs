@@ -510,7 +510,7 @@ function layout(o) {
     ? ORDER_FORM.replace('</small></h2>', '</small></h2>\n' + checkoutPicker)
     : ORDER_FORM;
   // Product Landing Studio is part of the shared runtime, so every LP must fetch this release.
-  const runtimeVersion = "20261126-attribution";
+  const runtimeVersion = o.runtimeVersion || "20261126-attribution";
   const wa = esc(o.wa);
   return `<!doctype html>
 <html lang="ar" dir="rtl">
@@ -640,7 +640,7 @@ export async function shellRoutes() {
 export function renderShell(fontFaces = "", routes = {}) {
   const code = `String(new URLSearchParams(location.search).get("p")||new URLSearchParams(location.search).get("code")||"").trim().toUpperCase()`;
   return layout({
-    source: " (automatic product page)", title: "SELECT SHOP",
+    source: " (automatic product page)", title: "SELECT SHOP", runtimeVersion: "20261208-colour-previews",
     description: SHARE_TEXT, ogType: "website", ogUrl: "", ogTitle: "SELECT SHOP", ogImage: SHARE_IMAGE,
     wa: waLink(FALLBACK, GENERAL),
     canonical: "", preload: "", codeExpr: code, fontFaces, route: ROUTE(routes),

@@ -19,6 +19,14 @@ test("choosing a colour switches to its photos, shows only its real sizes and it
   await expect(colour).toHaveCount(3);
   await expect(colour.nth(2)).toBeDisabled();                                   // pink: not available from the supplier
   await expect(page.locator(".lp-opt .lp-colour-thumb").first()).toHaveCSS("background-color", "rgb(169, 200, 232)");
+  // Newly uploaded photos may have no checked-in derivatives, but each tile must still preview its own colour.
+  const tileImages = page.locator("#lpOptions .lp-colour-thumb img");
+  await page.locator("#lpColourDiscovery").click();
+  await expect(tileImages).toHaveCount(2);
+  await expect(tileImages.nth(0)).toHaveAttribute("src", /b1b1/);
+  await expect(tileImages.nth(1)).toHaveAttribute("src", /c1c1/);
+  await expect.poll(() => tileImages.evaluateAll(images => images.every(img => img.complete && img.naturalWidth > 0))).toBe(true);
+
 
   await page.locator('label:has(input[name="opt0"][value="1"])').click();       // بني
   await expect(hero(page)).toHaveAttribute("src", /c1c1/);
