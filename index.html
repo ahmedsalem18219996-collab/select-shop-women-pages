@@ -592,7 +592,7 @@ if ((["selectshopeg.com", "www.selectshopeg.com"].includes(prefetchHost) ||
     new URLSearchParams(location.search).get("design-preview") !== "1") {
   window.__womenCatalogRequest = fetch(
     "https://byluoipdunralsurwebt.supabase.co/functions/v1/women-store-bridge/catalog",
-    { headers: { Accept: "application/json" }, cache: "no-store", signal: (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(12000) : undefined) }
+    { headers: { Accept: "application/json" }, cache: "default", signal: (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(12000) : undefined) }
   );
   window.__womenCatalogRequest.catch(() => {});
 }
@@ -601,7 +601,8 @@ if ((["selectshopeg.com", "www.selectshopeg.com"].includes(prefetchHost) ||
 <script src="js/config.js" defer></script>
 <script src="js/data.js" defer></script>
 <script src="js/catalog-thumbs.js" defer></script>
-<script src="js/store-adapter.js?v=20261210-display-order" defer></script>
+<link rel="modulepreload" href="js/colour-palette.js">
+<script src="js/store-adapter.js?v=20261210-catalog-cache" defer></script>
 <script src="js/app.js?v=20261122-trust" defer></script>
 <script type="module" src="js/home-campaign.js?v=20261122"></script>
 </head>
