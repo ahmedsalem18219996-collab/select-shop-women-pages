@@ -161,7 +161,7 @@ window.SelectStore = (() => {
       try {
         const response = await (window.__womenCatalogRequest || fetch(API + "/catalog", {
           headers: { Accept: "application/json" },
-          cache: "no-store",
+          cache: "default",
           signal: (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(12000) : undefined),
         }));
         if (!response.ok) throw Error("catalog_http_" + response.status);
