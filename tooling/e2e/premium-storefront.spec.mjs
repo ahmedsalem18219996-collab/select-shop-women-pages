@@ -28,11 +28,12 @@ test("premium storefront renders verified catalog and retains product navigation
   await expect(page.locator("#countOut")).not.toHaveText("جارٍ التحميل…");
   const color = await page.locator(".hdr").evaluate(el => getComputedStyle(el).backgroundColor);
   expect(color).toMatch(/^rgba\(250, 250, 249, 0\.8[26]\)$/); // Neutral #FAFAF9 glass header
-  const productLink = page.locator("#feed .card .shot-link").first();
+  const jacket = page.locator("#feed .card").filter({ has: page.locator('[data-name="SS-1008"]') });
+  const productLink = jacket.locator(".shot-link");
   // SS-1008 + SS-1009 are one verified model; the card must open the
   // canonical pre-rendered page rather than the legacy per-colour URL.
   await expect(productLink).toHaveAttribute("href", /\/lp\/ss-1008\/$/);
-  await expect(page.locator("#feed .card").first().locator(".swatches i")).toHaveCount(2);
+  await expect(jacket.locator(".swatches i")).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await mkdir("preview-output", { recursive: true });
   await page.screenshot({ path: `preview-output/${info.project.name}-home.png`, animations: "disabled" });
@@ -89,6 +90,7 @@ test("new multi-colour Admin product automatically shows names and palette dots 
   await expect(twoTone.locator(".card-colour-names")).toContainText("أسود × أبيض");
   await expect(twoTone.locator(".swatches i")).toHaveCount(1);
   await expect(twoTone.locator(".swatches i")).toHaveCSS("background-image", /linear-gradient/);
-  await expect(page.locator("#feed .card").first().locator(".card-colour-names")).toContainText("بني · أسود");
+  const jacket = page.locator("#feed .card").filter({ has: page.locator('[data-name="SS-1008"]') });
+  await expect(jacket.locator(".card-colour-names")).toContainText("بني · أسود");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
