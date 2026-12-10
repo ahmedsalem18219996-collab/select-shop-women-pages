@@ -47,3 +47,15 @@ test("clothing follows admin order; uncategorized items remain available before 
   ]);
   assert.deepEqual(Array.from(data.products, p => p.cat), [sets, coats, "", home]);
 });
+
+test("the five catalog exceptions go below clothing without changing their category", async () => {
+  const data = await load([home, coats, sets], [
+    item(1110, coats), item(1111, sets), item(1112, sets), item(1100, home),
+    item(1113, sets), item(1114, sets), item(1115, coats), item(1116, sets),
+  ]);
+  assert.deepEqual(Array.from(data.products, p => p.id), [
+    "SS-1115", "SS-1116", "SS-1110", "SS-1111", "SS-1112", "SS-1100", "SS-1113", "SS-1114",
+  ]);
+  assert.equal(data.products.find(p => p.id === "SS-1110").cat, coats);
+  assert.equal(data.products.find(p => p.id === "SS-1112").cat, sets);
+});
