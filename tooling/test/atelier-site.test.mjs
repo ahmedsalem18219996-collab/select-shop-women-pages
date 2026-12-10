@@ -66,7 +66,7 @@ test("public product cards link to direct COD, old product links redirect withou
  assert.match(html,/id="women-direct-order-redirect"/);
  assert.match(html,/location\.replace\("\/lp\/\?p="/);
  assert.match(html,/q\.delete\("code"\)/);
- assert.match(home,/store-adapter\.js\?v=20261106-card-colours/);
+ assert.match(home,/store-adapter\.js\?v=20261210-category-order/);
 });
 
 test("Landing-page Atelier remains independently generated", async () => {

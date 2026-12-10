@@ -74,6 +74,9 @@ window.SelectStore = (() => {
   const modelForCode = new Map(VERIFIED_MODEL_FAMILIES.flatMap(
     family => family.colors.map(color => [color.code, family])
   ));
+  // Keep the homewares department below the rest of the catalog, while respecting
+  // the owner's navigation order and the existing card order within each department.
+  const isHomewares = name => /^(?:ال)?[اأإآ]دوات (?:ال)?منزلي[ةه]$/.test(name.replace(/\s+/g, " "));
   const groupVerifiedModels = products => {
     const byCode = new Map(products.map(product => [product.id, product]));
     const eligible = new Map();
@@ -200,8 +203,13 @@ window.SelectStore = (() => {
             url: SECURE_CHECKOUT_ORIGIN + "/lp/?p=" + encodeURIComponent(item.publicCode),
             purchasable: item.purchasable === true,
           }));
-        const categories = ["الكل", ...(products.some(p => p.isNew) ? ["الجديد"] : []), ...visibleCategories];
-        return { ...empty(), categories, products: groupVerifiedModels(products) };
+        const departments = visibleCategories.filter(c => !isHomewares(c));
+        const homewares = visibleCategories.filter(isHomewares);
+        const categories = ["الكل", ...(products.some(p => p.isNew) ? ["الجديد"] : []), ...departments, ...homewares];
+        // Sorting the tabs alone does not change the order of the “all products” grid.
+        const rank = new Map([...departments, "", ...homewares].map((c, index) => [c, index]));
+        const cards = groupVerifiedModels(products).sort((a, b) => rank.get(a.cat) - rank.get(b.cat));
+        return { ...empty(), categories, products: cards };
       } catch (error) {
         // Never fall back to fabricated demo products on a public storefront.
         window.SELECT_CONFIG.loadError = true;
