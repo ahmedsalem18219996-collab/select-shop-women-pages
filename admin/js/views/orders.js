@@ -3,6 +3,8 @@ import { html, render, $, $$, icon, money, fmtNum, ago, date, statusBadge, skRow
 import { call } from '../api.js';
 import { chooseOrderReason, mountOrderFollowup, mountTodayCalls, snapshotItems } from '../order-followup.js';
 import { activityLine } from './dashboard.js';
+import { shippingSlipData } from '../shipping-slip-data.mjs';
+import { showShippingSlip } from '../shipping-slip.js';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
 const NEXT = { null: ['preparing'], preparing: ['shipped'], shipped: ['delivered', 'returned'], delivered: ['return_requested'], return_requested: ['returned', 'delivered'] };
@@ -181,6 +183,7 @@ async function renderDetail(ctx, code) {
   const reload = () => renderDetail(ctx, code);
   const stage = f?.stage || null;
   const lines = snapshotItems(o);
+  const slip = can('orders.manage') ? shippingSlipData(o, f, lines) : null;
   const next = o.status === 'confirmed' ? (NEXT[stage] || []) : [];
   const history = [...(o.history || []).map((h) => ({ at: h.changed_at, text: t('status.' + h.to_status) })), ...ev.map((e) => ({ at: e.at, text: t('stage.' + e.to) + (e.note ? ` · ${e.note}` : '') }))]
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -188,6 +191,7 @@ async function renderDetail(ctx, code) {
     <div class="page-head"><div><a class="btn btn-ghost btn-sm" href="#/orders">${icon(document.dir === 'rtl' ? 'chev' : 'chevBack')}${t('nav.orders')}</a>
       <h2 style="margin-top:8px" class="code">${o.public_order_code}</h2><p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p></div>
       ${can('orders.manage') ? html`<div class="actions">
+        ${slip ? html`<button type="button" class="btn btn-ghost" data-shipping-slip>${icon('truck')}بوليصة الشحن</button>` : ''}
         ${(o.allowed_transitions || []).includes('confirmed') ? html`<button class="btn btn-primary" data-to="confirmed">${icon('check')}${t('orders.confirm')}</button>` : ''}
         ${(o.allowed_transitions || []).includes('cancelled') && (!stage || stage === 'preparing') ? html`<button class="btn btn-danger" data-to="cancelled">${t('orders.cancel')}</button>` : ''}</div>` : ''}</div>
     <div class="editor"><div class="stack">
@@ -222,6 +226,7 @@ async function renderDetail(ctx, code) {
       <section class="card"><div class="card-head"><h3>${t('orders.history')}</h3></div><ul class="timeline">${history.map((h) => html`<li>${h.text}<small>${date(h.at)}</small></li>`)}</ul></section>
       ${activity?.length ? html`<section class="card"><div class="card-head"><h3>${t('nav.activity')}</h3></div><ul class="timeline">${activity.map((a) => html`<li>${activityLine(a)}<small>${date(a.at)}</small></li>`)}</ul></section>` : ''}
     </aside></div></div>`);
+  $('[data-shipping-slip]', el)?.addEventListener('click', () => showShippingSlip(slip));
   const hasFollowup = mountOrderFollowup($('[data-order-followup]', el), { order: o, canManage: can('orders.manage'), call });
   const settlement = $('#return-finance', el);
   if (settlement) mountReturnFinance(settlement, o.public_order_code);

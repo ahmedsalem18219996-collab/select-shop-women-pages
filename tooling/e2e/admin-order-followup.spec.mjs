@@ -192,3 +192,33 @@ test('cancellation still uses the original payload on an older server', async ({
   await expect.poll(() => ops.some(({ op }) => op === 'orders.calls_today')).toBe(true);
   await expect(page.locator('[data-today-calls]')).toBeHidden();
 });
+
+test('owner prints a confirmed-order shipping slip without mutating or dispatching the order', async ({ page }, testInfo) => {
+  const { ops } = await openAs(page, { fulfillment: { stage: 'preparing', carrier: 'ناقل تجريبي', tracking_code: 'DEMO-TRACK', version: 1 } });
+  const open = page.getByRole('button', { name: 'بوليصة الشحن', exact: true });
+  await open.click();
+  const slip = page.getByRole('dialog', { name: 'بوليصة تجهيز الشحنة' });
+  await expect(slip).toContainText('عميلة تجريبية 1');
+  await expect(slip).toContainText('شارع تجريبي، القاهرة');
+  await expect(slip).toContainText('DEMO-TRACK');
+  await expect(slip).toContainText(/٨٦٥[٫.]٧٥|865[.,]75/);
+  await expect(slip).toContainText('لا ينشئ شحنة عند الناقل');
+  await page.emulateMedia({ media: 'print' });
+  await expect(slip).toBeVisible();
+  await expect(open).toBeHidden();
+  await expect(slip.getByRole('button', { name: 'طباعة / PDF' })).toBeHidden();
+  if (testInfo.project.name === 'desktop') {
+    const pdf = await page.pdf();
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+  }
+  await page.emulateMedia({ media: 'screen' });
+  await slip.getByRole('button', { name: 'إغلاق' }).click();
+  await expect(slip).toHaveCount(0);
+  expect(ops.some(({ op }) => /transition|set_fulfillment|create_shipment/.test(op))).toBe(false);
+});
+
+test('pending orders cannot print a shipping slip', async ({ page }) => {
+  await openAs(page);
+  await expect(page.getByRole('heading', { name: code })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'بوليصة الشحن' })).toHaveCount(0);
+});
