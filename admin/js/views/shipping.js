@@ -19,6 +19,12 @@ export default {
       render(el, html`<div class="page">
         <div class="page-head"><div><h2>${t('shipping.title')}</h2><p>${t('shipping.subtitle')}</p></div>
           ${edit ? html`<div class="actions"><button class="btn btn-ghost" data-new="region">${icon('plus')}${t('shipping.addRegion')}</button><button class="btn btn-primary" data-new="profile">${icon('plus')}${t('shipping.addProfile')}</button></div>` : ''}</div>
+        ${can('owner') ? html`<section class="card stack" aria-label="ربط شركة الشحن">
+          <div class="card-head"><h3>ربط شركة الشحن</h3><span class="badge">غير متصل</span></div>
+          <p>الربط التلقائي يحتاج تحديد شركة الشحن وتهيئة حسابها على الخادم. لا تضع مفتاح الشركة في المتصفح أو في الشات.</p>
+          <p class="muted">حاليًا، افتح أي طلب مؤكد لطباعة بوليصة المتجر، أو نزّل شيت الشحن من صفحة الطلبات. الطباعة لا تُرسل بيانات لأي شركة.</p>
+          <div><a class="btn btn-ghost" href="#/orders">${icon('truck')}فتح الطلبات</a></div>
+        </section>` : ''}
         <section class="card"><div class="card-head"><h3>${t('shipping.profiles')}</h3></div><div class="list">
           ${profiles.map((p) => html`<div class="row-card" style="grid-template-columns:1fr auto auto"><span class="row-main"><b>${p.name}</b><span class="row-meta"><span class="code">${p.key}</span><span>${fmtNum(p.products)} ${t('shipping.products')}</span></span></span>
             ${p.active ? html`<span class="badge ok">${t('shipping.active')}</span>` : html`<span class="badge">${t('status.hidden')}</span>`}
