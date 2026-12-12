@@ -1,10 +1,10 @@
-const printableOrder = (order, fulfillment) =>
-  order?.status === 'confirmed' && !['returned', 'return_requested'].includes(fulfillment?.stage);
+export const shippingSlipEligible = (order, stage) =>
+  order?.status === 'confirmed' && !['returned', 'return_requested'].includes(stage);
 
 const clean = (value) => typeof value === 'string' ? value.trim() : '';
 
 export function shippingSlipData(order, fulfillment, items) {
-  if (!printableOrder(order, fulfillment)) return null;
+  if (!shippingSlipEligible(order, fulfillment?.stage)) return null;
   const code = clean(order.public_order_code);
   const name = clean(order.buyer_name);
   const phone = clean(order.buyer_phone);

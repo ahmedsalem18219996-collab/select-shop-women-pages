@@ -8,7 +8,7 @@ const lastAttemptAt = '2026-11-22T12:15:00.000Z';
 const items = [{ product_title: 'جاكيت تجريبي', product_public_code: 'SS-FIXTURE', quantity: 1,
   line_total_minor: 80000, option_selections: [{ name: 'اللون', value: 'أسود' }, { name: 'المقاس', value: 'M' }] }];
 
-async function openAs(page, { path = `orders/${code}`, permissions, oldApi = false, fulfillment = null } = {}) {
+async function openAs(page, { path = `orders/${code}`, permissions, oldApi = false, fulfillment = null, unavailableDetail } = {}) {
   const ops = [];
   const orders = [code, secondCode].map((public_order_code, index) => ({ public_order_code,
     buyer_name: `عميلة تجريبية ${index + 1}`, buyer_phone: '٠١٠ ٠٠٠٠ ٠٠٠٠', delivery_address: 'شارع تجريبي، القاهرة',
@@ -43,7 +43,7 @@ async function openAs(page, { path = `orders/${code}`, permissions, oldApi = fal
     let reply = { outcome: 'unknown_operation' };
     if (op === 'session.get') reply = ok({ role: permissions ? 'staff' : 'owner', permissions: permissions || [] });
     if (op === 'orders.list') reply = ok(orders.filter(o => !args.status || o.status === args.status));
-    if (op === 'orders.get') reply = ok({ order, fulfillment });
+    if (op === 'orders.get') reply = args.code === unavailableDetail ? { outcome: 'not_found' } : ok({ order, fulfillment });
     if (op === 'dashboard.summary') reply = ok({ products: { public: 0, draft: 0 }, views: { today: 0, days_7: 0 }, low_stock: [] });
     if (op === 'products.list') reply = ok([]);
     if (!oldApi && op === 'orders.call_get') reply = ok(state);
@@ -219,6 +219,56 @@ test('owner prints a confirmed-order shipping slip without mutating or dispatchi
 
 test('pending orders cannot print a shipping slip', async ({ page }) => {
   await openAs(page);
-  await expect(page.getByRole('heading', { name: code })).toBeVisible();
+  await expect(page.getByRole('heading', { name: code, level: 2 })).toBeVisible();
   await expect(page.getByRole('button', { name: 'بوليصة الشحن' })).toHaveCount(0);
+});
+
+test('selects and downloads two confirmed shipping slips without dispatch', async ({ page }, testInfo) => {
+  const { ops } = await openAs(page, { path: 'orders', fulfillment: { stage: 'preparing', tracking_code: 'DEMO-TRACK' } });
+  const open = page.getByRole('button', { name: 'طباعة وتنزيل البوالص' });
+  await expect(open).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'حدد الطلب ' + code }).check();
+  await page.getByRole('checkbox', { name: 'حدد الطلب ' + secondCode }).check();
+  await open.click();
+  const slip = page.getByRole('dialog', { name: 'بوالص تجهيز الشحنات' });
+  await expect(slip.locator('.slip')).toHaveCount(2);
+  for (const name of ['عميلة تجريبية 1', 'عميلة تجريبية 2']) await expect(slip).toContainText(name);
+  await expect(slip).toContainText('٨٦٥٫٧٥');
+  const downloadButton = slip.getByRole('button', { name: 'تنزيل PDF' });
+  const [download] = await Promise.all([page.waitForEvent('download'), downloadButton.click()]);
+  expect(download.suggestedFilename()).toMatch(/^SELECT-SHOP-Shipping-.*\.pdf$/);
+  await download.saveAs(testInfo.outputPath('two-slips.pdf'));
+  if (testInfo.project.name === 'desktop') {
+    const data = (await import('node:fs')).readFileSync(testInfo.outputPath('two-slips.pdf'));
+    expect(data.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(data.toString('latin1')).toContain('/Count 2');
+  }
+  await page.emulateMedia({ media: 'print' });
+  await expect(open).toBeHidden();
+  await expect(downloadButton).toBeHidden();
+  if (testInfo.project.name === 'desktop') await page.pdf({ path: testInfo.outputPath('printed-slips.pdf') });
+  expect(ops.filter(({ op }) => op === 'orders.get').map(({ args }) => args.code).sort()).toEqual([code, secondCode].sort());
+  expect(ops.some(({ op }) => /transition|set_fulfillment|create_shipment/.test(op))).toBe(false);
+});
+
+test('pending orders cannot be selected for a batch', async ({ page }) => {
+  await openAs(page, { path: 'orders' });
+  await expect(page.getByRole('link', { name: new RegExp(code) })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /حدد الطلب/ })).toHaveCount(0);
+});
+
+test('read-only staff cannot download batch slips', async ({ page }) => {
+  await openAs(page, { path: 'orders', permissions: ['orders.view'], fulfillment: { stage: 'preparing' } });
+  await expect(page.getByRole('link', { name: new RegExp(code) })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'طباعة وتنزيل البوالص' })).toHaveCount(0);
+});
+
+test('does not offer a partial PDF when a selected order no longer exists', async ({ page }) => {
+  const { ops } = await openAs(page, { path: 'orders', fulfillment: { stage: 'preparing' }, unavailableDetail: secondCode });
+  await page.getByRole('checkbox', { name: 'حدد الطلب ' + code }).check();
+  await page.getByRole('checkbox', { name: 'حدد الطلب ' + secondCode }).check();
+  await page.getByRole('button', { name: 'طباعة وتنزيل البوالص' }).click();
+  await expect(page.getByRole('alert')).toContainText('مفيش ملف اتنزّل');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(ops.filter(({ op }) => op === 'orders.get')).toHaveLength(2);
 });

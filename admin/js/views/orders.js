@@ -3,8 +3,8 @@ import { html, render, $, $$, icon, money, fmtNum, ago, date, statusBadge, skRow
 import { call } from '../api.js';
 import { chooseOrderReason, mountOrderFollowup, mountTodayCalls, snapshotItems } from '../order-followup.js';
 import { activityLine } from './dashboard.js';
-import { shippingSlipData } from '../shipping-slip-data.mjs';
-import { showShippingSlip } from '../shipping-slip.js';
+import { shippingSlipData, shippingSlipEligible } from '../shipping-slip-data.mjs?v=20261212-batch-slips';
+import { showShippingSlip, showShippingSlips } from '../shipping-slip.js?v=20261212-batch-slips';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
 const NEXT = { null: ['preparing'], preparing: ['shipped'], shipped: ['delivered', 'returned'], delivered: ['return_requested'], return_requested: ['returned', 'delivered'] };
@@ -73,7 +73,15 @@ async function exportShippingCsv(button, state) {
   } finally { button.disabled = false; button.textContent = original; }
 }
 
+const MAX_BATCH_SLIPS = 25;
 async function renderList({ el, query, session, can }) {
+  const canPrint = can('orders.manage');
+  const selected = new Set();
+  let preparingSlips = false;
+  const selector = (o) => canPrint && shippingSlipEligible(o, o.stage) ? html`<input type="checkbox"
+    style="width:22px;height:22px;margin:11px;accent-color:var(--accent);cursor:pointer"
+    aria-label="حدد الطلب ${o.public_order_code}" data-slip-select value="${o.public_order_code}">` : '';
+
   const state = { q: query.get('q') || '', status: query.get('status') ?? 'active', stage: query.get('stage') || '' };
   render(el, html`<div class="page">
     <div class="page-head"><div><h2>${t('orders.title')}</h2><p>${t('orders.subtitle')}</p></div>
@@ -88,13 +96,71 @@ async function renderList({ el, query, session, can }) {
       <div class="chips" role="group" aria-label="${t('products.status')}" style="justify-content:flex-end">
         ${['active', '', 'pending', 'confirmed', 'cancelled'].map((s) => html`<button class="chip" data-status="${s}" aria-pressed="${state.status === s}">${s === 'active' ? 'الجارية' : s ? t('status.' + s) : t('app.all')}</button>`)}</div></div>
     <div class="chips" role="group" aria-label="${t('orders.stageFilter')}">${['', 'none', 'preparing', 'shipped', 'delivered', 'return_requested', 'returned'].map((s) => html`<button class="chip" data-stage="${s}" aria-pressed="${state.stage === s}">${s ? t('stage.' + s) : t('orders.stageFilter')}</button>`)}</div>
+    ${canPrint ? html`<section class="card row" style="margin-block:12px;flex-wrap:wrap;gap:8px" aria-label="بوالص الشحن">
+      <button type="button" class="btn btn-primary" data-batch-slips disabled>طباعة وتنزيل البوالص</button>
+      <span class="muted" data-slip-count role="status">حدّد الطلبات المؤكدة (حتى ٢٥ طلب).</span>
+      <span data-slip-error role="alert"></span>
+    </section>` : ''}
     <div id="results">${skRows(6)}</div></div>`);
   $('[data-export-shipping]', el)?.addEventListener('click',e=>exportShippingCsv(e.currentTarget,state));
   void mountTodayCalls($('[data-today-calls]', el), { canManage: can('orders.manage'), call });
   const results = $('#results', el);
   let lastLoad = 0;
+  const batchButton = $('[data-batch-slips]', el);
+  const batchError = $('[data-slip-error]', el);
+  const syncSelection = () => {
+    if (!batchButton) return;
+    batchButton.disabled = preparingSlips || !selected.size;
+    $('[data-slip-count]', el).textContent = selected.size
+      ? 'الطلبات المحددة: ' + fmtNum(selected.size)
+      : 'حدّد الطلبات المؤكدة (حتى ٢٥ طلب).';
+    $$('[data-slip-select]', results).forEach(input => {
+      input.checked = selected.has(input.value);
+      input.disabled = preparingSlips || (!input.checked && selected.size >= MAX_BATCH_SLIPS);
+    });
+  };
+  results.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!canPrint || !input.matches('[data-slip-select]') || preparingSlips) return;
+    if (input.checked && selected.size < MAX_BATCH_SLIPS) selected.add(input.value);
+    else if (!input.checked) selected.delete(input.value);
+    batchError.textContent = '';
+    syncSelection();
+  });
+  if (batchButton) batchButton.onclick = async () => {
+    if (preparingSlips || !selected.size) return;
+    const listVersion = lastLoad;
+    const codes = [...selected];
+    preparingSlips = true;
+    batchError.textContent = '';
+    syncSelection();
+    const slips = [];
+    try {
+      for (const code of codes) {
+        if (batchButton.isConnected === false || listVersion !== lastLoad) return;
+        const reply = await call('orders.get', { code });
+        const { order, fulfillment } = reply.data || {};
+        const slip = reply.outcome === 'ok' && order?.public_order_code === code
+          ? shippingSlipData(order, fulfillment, snapshotItems(order)) : null;
+        if (!slip) throw new Error(code);
+        slips.push(slip);
+      }
+      if (batchButton.isConnected && listVersion === lastLoad) showShippingSlips(slips);
+    } catch {
+      if (batchButton.isConnected && listVersion === lastLoad) {
+        batchError.textContent = 'فيه طلب بياناته ناقصة أو حالته اتغيّرت. مفيش ملف اتنزّل. راجع الطلبات المحددة وحاول تاني.';
+      }
+    } finally {
+      preparingSlips = false;
+      if (batchButton.isConnected) syncSelection();
+    }
+  };
   const load = async () => {
     const request = ++lastLoad;
+    selected.clear();
+    if (batchError) batchError.textContent = '';
+    render(results, skRows(6));
+    syncSelection();
     // Active view queries both states independently; cancelled history stays available via its tab.
     // We never delete, mutate, or silently count cancelled tests as active customer orders.
     const responses = state.status === 'active'
@@ -112,14 +178,15 @@ async function renderList({ el, query, session, can }) {
       : responses[0].data;
     if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${t('orders.empty')}</b></div>`); return; }
     render(results, html`
-      <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:1fr auto" href="#/orders/${o.public_order_code}">
+      <div class="list mobile-only">${rows.map((o, k) => html`<div style="display:flex;align-items:center">${selector(o)}<a class="row-card" style="--k:${k};grid-template-columns:1fr auto;flex:1;min-width:0" href="#/orders/${o.public_order_code}">
         <span class="row-main"><b>${o.buyer_name}</b><span class="row-meta"><span class="code">${o.public_order_code}</span><span>${o.delivery_region_label}</span><span>${ago(o.created_at)}</span></span></span>
-        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span></a>`)}</div>
-      <div class="table-wrap desk-only"><table class="t"><thead><tr><th>#</th><th>${t('orders.customer')}</th><th>${t('orders.region')}</th><th>${t('orders.items')}</th><th>${t('orders.total')}</th><th>${t('products.status')}</th><th>${t('orders.fulfillment')}</th><th></th></tr></thead>
-        <tbody>${rows.map((o) => html`<tr><td><a class="rowlink code" href="#/orders/${o.public_order_code}">${o.public_order_code}</a></td>
+        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span></a></div>`)}</div>
+      <div class="table-wrap desk-only"><table class="t"><thead><tr>${canPrint ? html`<th scope="col">اختيار</th>` : ''}<th>#</th><th>${t('orders.customer')}</th><th>${t('orders.region')}</th><th>${t('orders.items')}</th><th>${t('orders.total')}</th><th>${t('products.status')}</th><th>${t('orders.fulfillment')}</th><th></th></tr></thead>
+        <tbody>${rows.map((o) => html`<tr>${canPrint ? html`<td>${selector(o)}</td>` : ''}<td><a class="rowlink code" href="#/orders/${o.public_order_code}">${o.public_order_code}</a></td>
           <td>${o.buyer_name}<br><small class="muted ltr">${o.buyer_phone}</small></td><td>${o.delivery_region_label}</td><td class="num">${fmtNum(o.item_quantity)}</td>
           <td class="num"><b>${money(o.grand_total_minor)}</b></td><td>${statusBadge(o.status)}</td><td>${o.stage ? statusBadge(o.stage) : html`<span class="muted">—</span>`}</td>
           <td class="muted">${ago(o.created_at)}</td></tr>`)}</tbody></table></div>`);
+    syncSelection();
   };
   $('#q', el).addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); load(); }, 350));
   $$('[data-status]', el).forEach((b) => b.addEventListener('click', () => { state.status = b.dataset.status; $$('[data-status]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); load(); }));
