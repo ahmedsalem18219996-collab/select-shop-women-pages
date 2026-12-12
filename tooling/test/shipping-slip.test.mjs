@@ -16,3 +16,11 @@ test('does not invent tracking or a cash amount for non-COD',()=>{
   const d=shippingSlipData({...order,payment_method:'card'},null,[]);
   assert.equal(d.tracking,''); assert.equal(d.codMinor,null);
 });
+test('batch selection excludes pending, cancelled, and returns', async () => {
+  const { shippingSlipEligible } = await import('../../admin/js/shipping-slip-data.mjs');
+  assert.equal(shippingSlipEligible(order, 'preparing'), true);
+  assert.equal(shippingSlipEligible(order, 'return_requested'), false);
+  assert.equal(shippingSlipEligible(order, 'returned'), false);
+  assert.equal(shippingSlipEligible({...order,status:'cancelled'}), false);
+  assert.equal(shippingSlipEligible({...order,status:'pending'}), false);
+});
