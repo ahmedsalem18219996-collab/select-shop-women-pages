@@ -1,3 +1,4 @@
+import {itemCard} from './order-cards.js';
 import { html, render } from './ui.js';
 
 const printable = new Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP' });
@@ -34,14 +35,14 @@ export function showShippingSlip(data) {
     }
     </style>
     <div class="slip">
-      <header><p>SELECT SHOP</p><h2 id="women-slip-title">بوليصة تجهيز الشحنة</h2><p>طلب <bdi>${data.code}</bdi></p></header>
+      <header><p>SELECT SHOP</p><h2 id="women-slip-title">بوليصة تجهيز الشحنة</h2><p>طلب <bdi>${data.label||data.code}</bdi></p>${data.label&&data.label!==data.code?html`<small>المرجع: <bdi>${data.code}</bdi></small>`:''}</header>
       <dl><dt>المستلم</dt><dd>${data.name}</dd><dt>التليفون</dt><dd><bdi>${data.phone}</bdi></dd>
         ${data.region ? html`<dt>المنطقة</dt><dd>${data.region}</dd>` : ''}
         <dt>العنوان</dt><dd>${data.address}</dd>
         ${data.carrier ? html`<dt>شركة الشحن</dt><dd>${data.carrier}</dd>` : ''}
         ${data.tracking ? html`<dt>رقم التتبع المسجّل</dt><dd><bdi>${data.tracking}</bdi></dd>` : ''}
       </dl>
-      ${data.lines.length ? html`<h3>محتويات الشحنة</h3><ul>${data.lines.map(l => html`<li>${l.title}${l.options ? html` · ${l.options}` : ''}${l.qty ? html` · الكمية: ${l.qty}` : ''}</li>`)}</ul>` : ''}
+      ${data.products?.length ? html`<h3>محتويات الشحنة</h3>${data.products.map(i=>html`<div style="break-inside:avoid">${itemCard(i,true)}</div>`)}` : data.lines.length ? html`<h3>محتويات الشحنة</h3><ul>${data.lines.map(l => html`<li>${l.title}${l.options ? html` · ${l.options}` : ''}${l.qty ? html` · الكمية: ${l.qty}` : ''}</li>`)}</ul>` : ''}
       <p class="slip-total">${data.codMinor == null ? 'لا يوجد مبلغ تحصيل عند الاستلام على هذه البوليصة' : html`المبلغ للتحصيل: <bdi>${printable.format(data.codMinor / 100)}</bdi>`}</p>
       <p>مستند من المتجر. لا ينشئ شحنة عند الناقل.</p>
       <p class="slip-screen">تقدر تختار «حفظ PDF» من شاشة الطباعة لو الخيار متاح على جهازك.</p>
