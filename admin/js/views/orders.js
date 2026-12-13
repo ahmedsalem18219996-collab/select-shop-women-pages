@@ -1,3 +1,4 @@
+import { orderLabel, itemCard, itemCards, illustratedLines, itemFacts } from '../order-cards.js';
 import { t } from '../i18n.js';
 import { html, render, $, $$, icon, money, fmtNum, ago, date, statusBadge, skRows, confirmDialog, withBusy, done, fail, debounce, toMinor } from '../ui.js';
 import { call } from '../api.js';
@@ -21,10 +22,10 @@ function orderShippingRow(data) {
   const o = data?.order || {}, f = data?.fulfillment || {};
   const lines = snapshotItems(o);
   const summary = lines.map(x => {
-    const sizes = (x.option_selections || []).map(v => v.value).join(' / ');
+    const sizes = itemFacts(x).map(([k,v]) => k+': '+v).join(' / ');
     return [x.product_title || x.product_public_code || 'منتج', sizes, '×' + (x.quantity ?? 1)].filter(Boolean).join(' ');
   }).join(' | ');
-  return [o.public_order_code, o.created_at, o.status, o.buyer_name, o.buyer_phone,
+  return [o.short_no, o.created_at, o.status, o.buyer_name, o.buyer_phone,
     o.delivery_region_label, o.delivery_address, o.delivery_notes, summary,
     lines.reduce((total,x)=>total+(Number(x.quantity)||0),0),
     Number(o.merchandise_subtotal_minor || 0)/100,
@@ -53,6 +54,9 @@ async function exportShippingCsv(button, state) {
       const detail = await call('orders.get', { code: item.public_order_code });
       if (detail.outcome !== 'ok' || !detail.data?.order) {
         throw new Error('تعذر قراءة تفاصيل أحد الأوردرات. لم ننزّل ملفًا ناقصًا.');
+      }
+      if (!Number.isSafeInteger(detail.data.order.short_no) || detail.data.order.short_no < 1001) {
+        alert('في طلب من غير رقم مختصر. حدّث الصفحة قبل التصدير.'); return;
       }
       records.push(orderShippingRow(detail.data));
     }
@@ -86,7 +90,7 @@ async function renderList({ el, query, session, can }) {
       <b>البيع حسب الطلب — بدون مخزون فعلي</b>
       <p class="muted" style="margin-top:6px">الطلب الجديد يظل «معلقًا» حتى يتم التأكد من بيانات العميل واللون والمقاس والعنوان، ومراجعة التوافر والسعر عند المورد. بعد الاتفاق والتجهيز، يتم تأكيد الطلب وبدء الشحن. أرقام المخزون في النظام تنظيمية ولا تعني وجود البضاعة لديك.</p>
     </section>
-    <div class="toolbar"><label class="searchbox"><span class="sr">${t('app.search')}</span>${icon('search')}<input class="input" id="q" type="search" value="${state.q}" placeholder="${t('orders.searchPh')}" autocomplete="off"></label>
+    <div class="toolbar"><label class="searchbox"><span class="sr">${t('app.search')}</span>${icon('search')}<input class="input" id="q" type="search" value="${state.q}" placeholder="رقم الطلب أو الاسم أو الموبايل" autocomplete="off"></label>
       <div class="chips" role="group" aria-label="${t('products.status')}" style="justify-content:flex-end">
         ${['active', '', 'pending', 'confirmed', 'cancelled'].map((s) => html`<button class="chip" data-status="${s}" aria-pressed="${state.status === s}">${s === 'active' ? 'الجارية' : s ? t('status.' + s) : t('app.all')}</button>`)}</div></div>
     <div class="chips" role="group" aria-label="${t('orders.stageFilter')}">${['', 'none', 'preparing', 'shipped', 'delivered', 'return_requested', 'returned'].map((s) => html`<button class="chip" data-stage="${s}" aria-pressed="${state.stage === s}">${s ? t('stage.' + s) : t('orders.stageFilter')}</button>`)}</div>
@@ -115,12 +119,12 @@ async function renderList({ el, query, session, can }) {
     mountFalconReview($('[data-falcon-review]', el), rows, call);
     if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${t('orders.empty')}</b></div>`); return; }
     render(results, html`
-      <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:1fr auto" href="#/orders/${o.public_order_code}">
-        <span class="row-main"><b>${o.buyer_name}</b><span class="row-meta"><span class="code">${o.public_order_code}</span><span>${o.delivery_region_label}</span><span>${ago(o.created_at)}</span></span></span>
-        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span></a>`)}</div>
+      <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:minmax(0,1fr) auto;height:auto" href="#/orders/${o.public_order_code}">
+        <span class="row-main"><b>${o.buyer_name}</b><span class="row-meta"><bdi class="code">${orderLabel(o)}</bdi><span>${o.delivery_region_label}</span><span>${ago(o.created_at)}</span></span></span>
+        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span><span style="grid-column:1/-1;min-width:0">${itemCards(o)}</span></a>`)}</div>
       <div class="table-wrap desk-only"><table class="t"><thead><tr><th>#</th><th>${t('orders.customer')}</th><th>${t('orders.region')}</th><th>${t('orders.items')}</th><th>${t('orders.total')}</th><th>${t('products.status')}</th><th>${t('orders.fulfillment')}</th><th></th></tr></thead>
-        <tbody>${rows.map((o) => html`<tr><td><a class="rowlink code" href="#/orders/${o.public_order_code}">${o.public_order_code}</a></td>
-          <td>${o.buyer_name}<br><small class="muted ltr">${o.buyer_phone}</small></td><td>${o.delivery_region_label}</td><td class="num">${fmtNum(o.item_quantity)}</td>
+        <tbody>${rows.map((o) => html`<tr><td><a class="rowlink code" href="#/orders/${o.public_order_code}"><bdi>${orderLabel(o)}</bdi></a></td>
+          <td>${o.buyer_name}<br><small class="muted ltr">${o.buyer_phone}</small></td><td>${o.delivery_region_label}</td><td style="min-width:225px">${o.card_items?.length?itemCards(o):fmtNum(o.item_quantity)}</td>
           <td class="num"><b>${money(o.grand_total_minor)}</b></td><td>${statusBadge(o.status)}</td><td>${o.stage ? statusBadge(o.stage) : html`<span class="muted">—</span>`}</td>
           <td class="muted">${ago(o.created_at)}</td></tr>`)}</tbody></table></div>`);
   };
@@ -185,14 +189,15 @@ async function renderDetail(ctx, code) {
   const { order: o, fulfillment: f, fulfillment_events: ev = [], activity } = r.data;
   const reload = () => renderDetail(ctx, code);
   const stage = f?.stage || null;
-  const lines = snapshotItems(o);
+  const lines = illustratedLines(o,snapshotItems(o));
   const slip = can('orders.manage') ? shippingSlipData(o, f, lines) : null;
+  if(slip){slip.label=orderLabel(o);slip.products=lines;}
   const next = o.status === 'confirmed' ? (NEXT[stage] || []) : [];
   const history = [...(o.history || []).map((h) => ({ at: h.changed_at, text: t('status.' + h.to_status) })), ...ev.map((e) => ({ at: e.at, text: t('stage.' + e.to) + (e.note ? ` · ${e.note}` : '') }))]
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   render(el, html`<div class="page">
     <div class="page-head"><div><a class="btn btn-ghost btn-sm" href="#/orders">${icon(document.dir === 'rtl' ? 'chev' : 'chevBack')}${t('nav.orders')}</a>
-      <h2 style="margin-top:8px" class="code">${o.public_order_code}</h2><p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p></div>
+      <h2 style="margin-top:8px" class="code"><bdi>${orderLabel(o)}</bdi></h2><p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p></div>
       ${can('orders.manage') ? html`<div class="actions">
         ${slip ? html`<button type="button" class="btn btn-ghost" data-shipping-slip>${icon('truck')}بوليصة الشحن</button>` : ''}
         ${(o.allowed_transitions || []).includes('confirmed') ? html`<button class="btn btn-primary" data-to="confirmed">${icon('check')}${t('orders.confirm')}</button>` : ''}
@@ -214,8 +219,7 @@ async function renderDetail(ctx, code) {
           <div class="row"><span class="space"></span><button class="btn btn-primary">${t('app.save')}</button></div></form>` : ''}</section>` : ''}
       ${stage === 'returned' && can('owner') ? html`<section class="card stack" id="return-finance" aria-label="تسوية المرتجع"></section>` : ''}
       <section class="card"><div class="card-head"><h3>${t('orders.items')}</h3><span class="muted">${fmtNum(lines.length)}</span></div>
-        <div class="order-items">${lines.map((it) => html`<div class="order-item"><div><a class="rowlink" href="#/products/${it.product_public_code}">${it.product_title}</a>
-          <div class="row-meta"><span class="code">${it.product_public_code}</span>${(it.option_selections || []).map((s) => html`<span>${s.name}: ${s.value}</span>`)}<span>${t('orders.qty')} ${fmtNum(it.quantity)}</span></div></div>
+        <div class="order-items">${lines.map((it) => html`<div class="order-item"><div>${itemCard(it)}<a class="rowlink code" href="#/products/${it.product_public_code}">${it.product_public_code}</a></div>
           <b class="num">${money(it.line_total_minor)}</b></div>`)}</div>
         <div class="totals" style="margin-top:14px"><div><span>${t('orders.subtotal')}</span><span class="num">${money(o.merchandise_subtotal_minor)}</span></div>
           <div><span>${t('orders.shippingFee')}</span><span class="num">${money(o.shipping_total_minor)}</span></div>

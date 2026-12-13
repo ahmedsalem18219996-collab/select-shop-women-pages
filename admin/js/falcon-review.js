@@ -1,3 +1,4 @@
+import {orderLabel,productBlock} from './order-cards.js';
 // Owner-only UI. No customer details or credentials are persisted in browser storage.
 const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
 const button=(text,fn)=>{const b=node('button',text,'btn');b.type='button';b.addEventListener('click',fn);return b;};
@@ -8,15 +9,49 @@ export function mountFalconReview(root,source,call){
   if(!root)return;
   root.replaceChildren();
   const confirmed=source.filter(o=>o.status==='confirmed'&&o.public_order_code);
+  const byCode=new Map(confirmed.map(o=>[o.public_order_code,o]));
+  function identity(code,reviewRow={}){
+    const o=byCode.get(code)||{};
+    const info=node('span');
+    info.style.cssText='display:grid;gap:4px;min-width:0;overflow-wrap:anywhere';
+    const phone=String(reviewRow.recipientMobile||o.buyer_phone||'').replace(/[^0-9٠-٩]/g,'');
+    const amount=reviewRow.priceMinor??o.grand_total_minor;
+    const title=reviewRow.recipientName||o.buyer_name||'طلب بدون اسم';
+    const meta=[reviewRow.area||o.delivery_region_label,phone.length>=4?'آخر الموبايل: '+phone.slice(-4):'',Number(o.item_quantity)>0?'القطع: '+o.item_quantity:''];
+    const tag=node('bdi',orderLabel(o),'code');tag.dir='ltr';const heading=node('span');heading.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap';heading.append(tag,node('b',title));info.append(heading,node('span',meta.filter(Boolean).join(' · '),'muted'));
+    if(amount!=null&&amount!==''&&Number.isSafeInteger(Number(amount)))info.append(node('b',money(Number(amount)),'num'));
+    info.append(productBlock(o));return info;
+  }
+  function reference(code){
+    const link=node('a','تفاصيل الطلب ↗');
+    link.href='#/orders/'+encodeURIComponent(code);link.target='_blank';link.rel='noopener noreferrer';
+    link.setAttribute('aria-label','تفاصيل الطلب '+code+' في تبويب جديد');
+    const line=node('div');line.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap';
+    line.append(link);return line;
+  }
   const selected=new Set();let reviewed=[];let busy=false,dispatchEnabled=false;
-  const head=node('h3','مراجعة شحن فالكون'),count=node('p','0 / 10','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
+  const head=node('h3','مراجعة شحن فالكون'),count=node('p','','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
   notice.setAttribute('role','status');
-  const opener=button('اختيار الطلبات المؤكدة',()=>{pick.hidden=!pick.hidden;});
-  pick.hidden=true;
+  const opener=button('اختيار الطلبات المؤكدة',()=>{pick.hidden=!pick.hidden;pick.style.display=pick.hidden?'none':'';});
+  pick.hidden=true;pick.style.display='none';
+  const batchSize=10;
+  function checkedRows(result,orders){
+    if(!Array.isArray(result.rows)||result.rows.length!==orders.length||
+      result.rows.some((r,i)=>r?.code!==orders[i].code))throw Error('unexpected_batch');
+    return result.rows;
+  }
   const review=button('مراجعة المختار',async()=>run(async()=>{
     dispatchEnabled=false;sync();
-    const r=await api('falcon.preview',{orders:[...selected].map(code=>({code}))});
-    dispatchEnabled=r.dispatchEnabled===true;reviewed=r.rows;draw();notice.textContent=dispatchEnabled?'راجع الوجهات والمبالغ قبل التأكيد.':'مراجعة فقط — الترحيل لفالكون متوقف.';
+    reviewed=[];details.replaceChildren();
+    const orders=[...selected].map(code=>({code})),rows=[];
+    let allowed=true;
+    for(let i=0;i<orders.length;i+=batchSize){
+      const batch=orders.slice(i,i+batchSize);
+      notice.textContent='مراجعة '+(i+1)+'–'+(i+batch.length)+' من '+orders.length;
+      const r=await api('falcon.preview',{orders:batch});
+      rows.push(...checkedRows(r,batch));allowed=allowed&&r.dispatchEnabled===true;
+    }
+    dispatchEnabled=allowed;reviewed=rows;draw();notice.textContent=dispatchEnabled?'راجع الوجهات والمبالغ قبل التأكيد.':'مراجعة فقط — الترحيل لفالكون متوقف.';
   }));
   const editing=()=>!!details.querySelector('[data-falcon-editor]');
   const submit=button('تأكيد وترحيل المختار',async()=>{
@@ -24,8 +59,21 @@ export function mountFalconReview(root,source,call){
     if(!window.confirm('تأكيد إرسال '+reviewed.length+' طلب لفالكون؟'))return;
     const orders=reviewed.map(choice);
     await run(async()=>{
-      try { const r=await api('falcon.submit',{orders,confirmed:true});reviewed=r.rows; }
-      catch { reviewed=orders.map(r=>({code:r.code,state:'check_required'}));notice.textContent='النتيجة غير مؤكدة. راجع رقم الأوردر قبل أي محاولة.'; }
+      const results=[];
+      for(let i=0;i<orders.length;i+=batchSize){
+        const batch=orders.slice(i,i+batchSize);
+        try {
+          const r=await api('falcon.submit',{orders:batch,confirmed:true});
+          const rows=checkedRows(r,batch);results.push(...rows);
+          if(rows.every(x=>['sent','already_sent'].includes(x.state)))continue;
+        } catch {
+          results.push(...batch.map(({code})=>({code,state:'check_required'})));
+        }
+        notice.textContent='وقفنا عند الدفعة دي. راجع حالة كل طلب قبل أي محاولة.';
+        results.push(...orders.slice(i+batch.length).map(({code})=>({code,state:'not_attempted'})));
+        break;
+      }
+      reviewed=results;dispatchEnabled=false;
       draw();
     });
   });
@@ -35,20 +83,34 @@ export function mountFalconReview(root,source,call){
     const label=node('label','','row');const cb=node('input');cb.type='checkbox';cb.value=o.public_order_code;
     cb.addEventListener('change',()=>{
       if(busy){cb.checked=selected.has(cb.value);return;}
-      if(cb.checked&&selected.size===10){cb.checked=false;notice.textContent='الحد الأقصى 10 طلبات.';return;}
       cb.checked?selected.add(cb.value):selected.delete(cb.value);
       dispatchEnabled=false;reviewed=[];details.replaceChildren();sync();
     });
-    label.append(cb,node('span',o.public_order_code));pick.append(label);
+    const row=node('div','','card');
+    row.style.cssText='display:grid;gap:8px;min-width:0';
+    label.style.cssText='display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;cursor:pointer';
+    cb.style.cssText='width:20px;height:20px';
+    label.append(cb,identity(o.public_order_code));row.append(label,reference(o.public_order_code));pick.append(row);
+  }
+  if(confirmed.length){
+    const all=button('تحديد كل المؤكدة الظاهرة',()=>{
+      if(busy)return;
+      const select=selected.size!==confirmed.length;selected.clear();
+      for(const cb of pick.querySelectorAll('input')){cb.checked=select;if(select)selected.add(cb.value);}
+      dispatchEnabled=false;reviewed=[];details.replaceChildren();notice.textContent='';sync();
+    });
+    all.dataset.chooseAll='true';pick.prepend(all);
   }
   pick.append(review);
   if(!confirmed.length)pick.prepend(node('p','لا توجد طلبات مؤكدة في القائمة الحالية.','muted'));
   function sync(){
-    count.textContent=selected.size+' / 10';
+    count.textContent='المختار: '+selected.size+' من '+confirmed.length;
+    const all=pick.querySelector('[data-choose-all]');
+    if(all){all.disabled=busy;all.textContent=selected.size===confirmed.length?'إلغاء تحديد الكل':'تحديد كل المؤكدة الظاهرة';}
     review.disabled=busy||selected.size===0;
-    submit.hidden=!dispatchEnabled;
+    submit.hidden=!dispatchEnabled;submit.style.display=dispatchEnabled?'':'none';
     submit.disabled=!dispatchEnabled||busy||editing()||!reviewed.length||reviewed.length!==selected.size||reviewed.some(r=>r.state!=='ready');
-    for(const e of pick.querySelectorAll('input'))e.disabled=busy||(!e.checked&&selected.size===10);
+    for(const e of pick.querySelectorAll('input'))e.disabled=busy;
     for(const e of details.querySelectorAll('button,select'))e.disabled=busy;
   }
   async function api(op,args){
@@ -65,8 +127,10 @@ export function mountFalconReview(root,source,call){
   function draw(){
     details.replaceChildren();
     for(const r of reviewed){
-      const card=node('section','','card stack');card.append(node('b',r.code+' — '+(stateLabel[r.state]||'راجع الطلب')));
+      const card=node('section','','card stack');if(r.state!=='ready')card.append(identity(r.code,r));
+      card.append(node('b',stateLabel[r.state]||'راجع الطلب'),reference(r.code));
       if(r.state==='ready'){
+        card.append(node('bdi',orderLabel(byCode.get(r.code)||{public_order_code:r.code}),'code'),productBlock(byCode.get(r.code)));
         for(const [k,v] of [['الاسم',r.recipientName],['الموبايل',r.recipientMobile],['العنوان',r.address],['الخدمة',r.service],['المنطقة',r.zone],['المنطقة الفرعية',r.subzone],['مبلغ التحصيل',money(r.priceMinor)]])card.append(node('p',k+': '+v));
       }
       if(r.tracking){card.append(node('p','رقم التتبع: '+r.tracking));if(r.falconStatus)card.append(node('p','حالة الشحنة: '+r.falconStatus));try{const url=new URL(r.trackingUrl);if(url.protocol==='https:'){const a=node('a','تتبع الشحنة');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';card.append(a);}}catch{/* invalid URL omitted */}}
