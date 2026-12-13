@@ -8,18 +8,19 @@ export function mountFalconReview(root,source,call){
   if(!root)return;
   root.replaceChildren();
   const confirmed=source.filter(o=>o.status==='confirmed'&&o.public_order_code);
-  const selected=new Set();let reviewed=[];let busy=false;
-  const head=node('h3','ترحيل لفالكون'),count=node('p','0 / 10','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
+  const selected=new Set();let reviewed=[];let busy=false,dispatchEnabled=false;
+  const head=node('h3','مراجعة شحن فالكون'),count=node('p','0 / 10','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
   notice.setAttribute('role','status');
   const opener=button('اختيار الطلبات المؤكدة',()=>{pick.hidden=!pick.hidden;});
   pick.hidden=true;
   const review=button('مراجعة المختار',async()=>run(async()=>{
+    dispatchEnabled=false;sync();
     const r=await api('falcon.preview',{orders:[...selected].map(code=>({code}))});
-    reviewed=r.rows;draw();notice.textContent='راجع الوجهات والمبالغ قبل التأكيد.';
+    dispatchEnabled=r.dispatchEnabled===true;reviewed=r.rows;draw();notice.textContent=dispatchEnabled?'راجع الوجهات والمبالغ قبل التأكيد.':'مراجعة فقط — الترحيل لفالكون متوقف.';
   }));
   const editing=()=>!!details.querySelector('[data-falcon-editor]');
   const submit=button('تأكيد وترحيل المختار',async()=>{
-    if(editing()||!reviewed.length||reviewed.some(r=>r.state!=='ready')||reviewed.length!==selected.size||busy)return;
+    if(!dispatchEnabled||editing()||!reviewed.length||reviewed.some(r=>r.state!=='ready')||reviewed.length!==selected.size||busy)return;
     if(!window.confirm('تأكيد إرسال '+reviewed.length+' طلب لفالكون؟'))return;
     const orders=reviewed.map(choice);
     await run(async()=>{
@@ -36,7 +37,7 @@ export function mountFalconReview(root,source,call){
       if(busy){cb.checked=selected.has(cb.value);return;}
       if(cb.checked&&selected.size===10){cb.checked=false;notice.textContent='الحد الأقصى 10 طلبات.';return;}
       cb.checked?selected.add(cb.value):selected.delete(cb.value);
-      reviewed=[];details.replaceChildren();sync();
+      dispatchEnabled=false;reviewed=[];details.replaceChildren();sync();
     });
     label.append(cb,node('span',o.public_order_code));pick.append(label);
   }
@@ -45,7 +46,8 @@ export function mountFalconReview(root,source,call){
   function sync(){
     count.textContent=selected.size+' / 10';
     review.disabled=busy||selected.size===0;
-    submit.disabled=busy||editing()||!reviewed.length||reviewed.length!==selected.size||reviewed.some(r=>r.state!=='ready');
+    submit.hidden=!dispatchEnabled;
+    submit.disabled=!dispatchEnabled||busy||editing()||!reviewed.length||reviewed.length!==selected.size||reviewed.some(r=>r.state!=='ready');
     for(const e of pick.querySelectorAll('input'))e.disabled=busy||(!e.checked&&selected.size===10);
     for(const e of details.querySelectorAll('button,select'))e.disabled=busy;
   }
@@ -86,7 +88,7 @@ export function mountFalconReview(root,source,call){
     async function apply(save){
       const i=ids();if(Object.values(i).some(n=>!n)){notice.textContent='اختار الخدمة والمنطقة والمنطقة الفرعية.';return;}
       if(save){if(!r.regionKey||!window.confirm('حفظ الربط الافتراضي لهذه المنطقة للأوردرات القادمة؟'))return;await api('falcon.map_region',{regionKey:r.regionKey,...i});}
-      const out=await api('falcon.preview',{orders:[{code:r.code,...i}]});reviewed=reviewed.map(x=>x.code===r.code?out.rows[0]:x);draw();
+      const out=await api('falcon.preview',{orders:[{code:r.code,...i}]});dispatchEnabled=dispatchEnabled&&out.dispatchEnabled===true;reviewed=reviewed.map(x=>x.code===r.code?out.rows[0]:x);draw();
     }
     form.append(node('p','منطقة المتجر: '+(r.regionKey||r.area||'غير محددة')),service.field,zone.field,sub.field,button('استخدم لهذا الأوردر فقط',()=>run(()=>apply(false))));
     if(r.regionKey)form.append(button('حفظ الربط الافتراضي',()=>run(()=>apply(true))));
