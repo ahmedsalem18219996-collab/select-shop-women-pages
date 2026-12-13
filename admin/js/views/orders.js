@@ -5,6 +5,7 @@ import { chooseOrderReason, mountOrderFollowup, mountTodayCalls, snapshotItems }
 import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
+import { mountFalconReview } from '../falcon-review.js';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
 const NEXT = { null: ['preparing'], preparing: ['shipped'], shipped: ['delivered', 'returned'], delivered: ['return_requested'], return_requested: ['returned', 'delivered'] };
@@ -79,6 +80,7 @@ async function renderList({ el, query, session, can }) {
     <div class="page-head"><div><h2>${t('orders.title')}</h2><p>${t('orders.subtitle')}</p></div>
       ${session?.role === 'owner' ? html`<button type="button" class="btn btn-primary" data-export-shipping>تنزيل شيت الشحن (Excel)</button>` : ''}</div>
     ${session?.role === 'owner' ? html`<p class="muted" style="font-size:12px">ينزّل الأوردرات المؤكدة حسب الفلتر الحالي (حتى 99 أوردر في كل ملف). الملف فيه بيانات العملاء؛ شاركه مع شركة الشحن فقط.</p>` : ''}
+    ${session?.role === 'owner' && can('shipping.manage') ? html`<section class="card stack" data-falcon-review aria-label="ترحيل لفالكون" style="margin-bottom:14px"></section>` : ''}
     <section class="card stack" aria-label="اتصالات النهارده" data-today-calls style="margin-bottom:14px"></section>
     <section class="card" aria-label="خطوات البيع حسب الطلب" style="margin-bottom:14px">
       <b>البيع حسب الطلب — بدون مخزون فعلي</b>
@@ -110,6 +112,7 @@ async function renderList({ el, query, session, can }) {
           String(b.created_at).localeCompare(String(a.created_at)) ||
           String(b.public_order_code).localeCompare(String(a.public_order_code))).slice(0, 100)
       : responses[0].data;
+    mountFalconReview($('[data-falcon-review]', el), rows, call);
     if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${t('orders.empty')}</b></div>`); return; }
     render(results, html`
       <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:1fr auto" href="#/orders/${o.public_order_code}">
