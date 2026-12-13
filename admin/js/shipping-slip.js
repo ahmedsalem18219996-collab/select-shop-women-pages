@@ -35,7 +35,7 @@ export function showShippingSlip(data) {
     }
     </style>
     <div class="slip">
-      <header><p>SELECT SHOP</p><h2 id="women-slip-title">بوليصة تجهيز الشحنة</h2><p>طلب <bdi>${data.label||data.code}</bdi></p>${data.label&&data.label!==data.code?html`<small>المرجع: <bdi>${data.code}</bdi></small>`:''}</header>
+      <header><p>SELECT SHOP</p><h2 id="women-slip-title">بوليصة تجهيز الشحنة</h2><p>طلب <bdi>${data.label||'الرقم المختصر غير متاح'}</bdi></p></header>
       <dl><dt>المستلم</dt><dd>${data.name}</dd><dt>التليفون</dt><dd><bdi>${data.phone}</bdi></dd>
         ${data.region ? html`<dt>المنطقة</dt><dd>${data.region}</dd>` : ''}
         <dt>العنوان</dt><dd>${data.address}</dd>

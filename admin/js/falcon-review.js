@@ -27,7 +27,7 @@ export function mountFalconReview(root,source,call){
     link.href='#/orders/'+encodeURIComponent(code);link.target='_blank';link.rel='noopener noreferrer';
     link.setAttribute('aria-label','تفاصيل الطلب '+code+' في تبويب جديد');
     const line=node('div');line.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap';
-    const ref=node('small',code,'muted code');ref.dir='ltr';line.append(link);if(byCode.get(code)?.short_no)line.append(ref);return line;
+    line.append(link);return line;
   }
   const selected=new Set();let reviewed=[];let busy=false,dispatchEnabled=false;
   const head=node('h3','مراجعة شحن فالكون'),count=node('p','','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');

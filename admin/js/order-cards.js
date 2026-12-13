@@ -2,7 +2,7 @@ import {html,render} from './ui.js';
 import {CONFIG} from './config.js';
 
 export function orderLabel(o){
-  return Number.isSafeInteger(o?.short_no)&&o.short_no>=1001?'#'+o.short_no:o?.public_order_code||'';
+  return Number.isSafeInteger(o?.short_no)&&o.short_no>=1001?'#'+o.short_no:'الرقم المختصر غير متاح';
 }
 const options=i=>Array.isArray(i?.option_selections)?i.option_selections:[];
 const key=i=>JSON.stringify([i.product_public_code,options(i).map(o=>[o.name,o.value]).sort()]);

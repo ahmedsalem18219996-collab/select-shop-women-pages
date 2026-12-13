@@ -25,7 +25,7 @@ function orderShippingRow(data) {
     const sizes = itemFacts(x).map(([k,v]) => k+': '+v).join(' / ');
     return [x.product_title || x.product_public_code || 'منتج', sizes, '×' + (x.quantity ?? 1)].filter(Boolean).join(' ');
   }).join(' | ');
-  return [o.short_no||"", o.public_order_code, o.created_at, o.status, o.buyer_name, o.buyer_phone,
+  return [o.short_no, o.created_at, o.status, o.buyer_name, o.buyer_phone,
     o.delivery_region_label, o.delivery_address, o.delivery_notes, summary,
     lines.reduce((total,x)=>total+(Number(x.quantity)||0),0),
     Number(o.merchandise_subtotal_minor || 0)/100,
@@ -55,10 +55,13 @@ async function exportShippingCsv(button, state) {
       if (detail.outcome !== 'ok' || !detail.data?.order) {
         throw new Error('تعذر قراءة تفاصيل أحد الأوردرات. لم ننزّل ملفًا ناقصًا.');
       }
+      if (!Number.isSafeInteger(detail.data.order.short_no) || detail.data.order.short_no < 1001) {
+        alert('في طلب من غير رقم مختصر. حدّث الصفحة قبل التصدير.'); return;
+      }
       records.push(orderShippingRow(detail.data));
     }
     if (!records.length) { alert('مفيش أوردرات مطابقة للتصدير.'); return; }
-    const head = ['رقم مختصر','رقم الطلب الأصلي','تاريخ الطلب','حالة الطلب','اسم العميل','الموبايل','المحافظة',
+    const head = ['رقم الطلب','تاريخ الطلب','حالة الطلب','اسم العميل','الموبايل','المحافظة',
       'العنوان بالتفصيل','ملاحظات التوصيل','المنتجات والمقاسات','إجمالي القطع',
       'سعر المنتجات (جنيه)','مصاريف الشحن (جنيه)','الإجمالي للتحصيل (جنيه)',
       'طريقة الدفع','شركة الشحن','رقم التتبع'];
@@ -194,7 +197,7 @@ async function renderDetail(ctx, code) {
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   render(el, html`<div class="page">
     <div class="page-head"><div><a class="btn btn-ghost btn-sm" href="#/orders">${icon(document.dir === 'rtl' ? 'chev' : 'chevBack')}${t('nav.orders')}</a>
-      <h2 style="margin-top:8px" class="code"><bdi>${orderLabel(o)}</bdi></h2>${o.short_no?html`<small class="muted">المرجع الأصلي: <bdi>${o.public_order_code}</bdi></small>`:""}<p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p></div>
+      <h2 style="margin-top:8px" class="code"><bdi>${orderLabel(o)}</bdi></h2><p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p></div>
       ${can('orders.manage') ? html`<div class="actions">
         ${slip ? html`<button type="button" class="btn btn-ghost" data-shipping-slip>${icon('truck')}بوليصة الشحن</button>` : ''}
         ${(o.allowed_transitions || []).includes('confirmed') ? html`<button class="btn btn-primary" data-to="confirmed">${icon('check')}${t('orders.confirm')}</button>` : ''}
