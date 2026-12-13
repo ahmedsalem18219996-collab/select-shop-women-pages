@@ -78,7 +78,46 @@ async function exportShippingCsv(button, state) {
   } finally { button.disabled = false; button.textContent = original; }
 }
 
+// Standalone owner pilot. Never mix the trial into sales, exports or bulk selections.
+async function pilotOrder(el) {
+  render(el, html`<section class="card stack" dir="rtl">
+    <a href="#/orders">رجوع للطلبات</a>
+    <h2>اختبار فالكون · طلب تجريبي واحد</h2>
+    <p>خارج المبيعات والمخزون. إصدار البوليصة حقيقي، والإلغاء مش تلقائي.</p>
+    <div data-pilot-body class="stack"></div>
+    <p data-pilot-msg role="status">جاري المراجعة…</p>
+    <button type="button" class="btn" data-pilot-check>تحقق من الحالة فقط</button>
+  </section>`);
+  const box=$('[data-pilot-body]',el),msg=$('[data-pilot-msg]',el),check=$('[data-pilot-check]',el);
+  let busy=false;
+  async function run(revision) {
+    if(busy)return;
+    if(revision && !window.confirm('إصدار بوليصة حقيقية واحدة للتجربة؟ التحصيل جنيه، ورسوم التوصيل المعروضة سابقًا ٧٠ جنيه. الإلغاء غير مضمون.'))return;
+    busy=true;check.disabled=true;box.replaceChildren();
+    msg.textContent=revision?'جاري الإصدار…':'جاري التحقق…';
+    try{
+      const r=await call('falcon.pilot',revision?{action:'issue',revision,confirmed:true}:{action:'review'});
+      if(r.outcome!=='ok')throw Error();
+      if(r.tracking){
+        msg.textContent='رقم التتبع: '+r.tracking+(r.status?' · '+r.status:'');
+        render(box,html`<a href="https://falcon.lg.accuratess.com/admin/shipments" target="_blank" rel="noopener noreferrer">فتح قائمة فالكون لمراجعة البوليصة والإلغاء</a>`);
+      }else if(!revision && r.state==='ready' && r.revision){
+        render(box,html`<b>طرد اختبار × ١ — لا يُسلّم</b><p>${r.name} · <bdi>${r.phone}</bdi></p>
+          <p>${r.address}</p><p>${r.service} · ${r.zone} · ${r.subzone}</p>
+          <b>التحصيل: ١ جنيه شامل الشحن</b>
+          <button type="button" data-pilot-issue class="btn btn-primary">إصدار بوليصة الاختبار فقط</button>`);
+        $('[data-pilot-issue]',box).onclick=()=>run(r.revision);
+        msg.textContent='رسوم التوصيل المعروضة سابقًا: ٧٠ جنيه. مفيش طلب التقاط من المتجر.';
+      }else msg.textContent=r.state==='expired'?'انتهت صلاحية الاختبار.':'الإصدار غير مؤكد. تحقق من الحالة فقط، من غير إعادة الإرسال.';
+    }catch{msg.textContent='تعذر التحقق. راجع الحالة قبل أي إجراء.';}
+    finally{busy=false;check.disabled=false;}
+  }
+  check.onclick=()=>run();
+  await run();
+}
+
 async function renderList({ el, query, session, can }) {
+  if(query.get('pilot')==='falcon' && session?.role==='owner' && can('shipping.manage'))return pilotOrder(el);
   const state = { q: query.get('q') || '', status: query.get('status') ?? 'active', stage: query.get('stage') || '' };
   render(el, html`<div class="page">
     <div class="page-head"><div><h2>${t('orders.title')}</h2><p>${t('orders.subtitle')}</p></div>
