@@ -17,8 +17,9 @@ export function mountFalconReview(root,source,call){
     const r=await api('falcon.preview',{orders:[...selected].map(code=>({code}))});
     reviewed=r.rows;draw();notice.textContent='راجع الوجهات والمبالغ قبل التأكيد.';
   }));
+  const editing=()=>!!details.querySelector('[data-falcon-editor]');
   const submit=button('تأكيد وترحيل المختار',async()=>{
-    if(!reviewed.length||reviewed.some(r=>r.state!=='ready')||reviewed.length!==selected.size||busy)return;
+    if(editing()||!reviewed.length||reviewed.some(r=>r.state!=='ready')||reviewed.length!==selected.size||busy)return;
     if(!window.confirm('تأكيد إرسال '+reviewed.length+' طلب لفالكون؟'))return;
     const orders=reviewed.map(choice);
     await run(async()=>{
@@ -44,7 +45,7 @@ export function mountFalconReview(root,source,call){
   function sync(){
     count.textContent=selected.size+' / 10';
     review.disabled=busy||selected.size===0;
-    submit.disabled=busy||!reviewed.length||reviewed.length!==selected.size||reviewed.some(r=>r.state!=='ready');
+    submit.disabled=busy||editing()||!reviewed.length||reviewed.length!==selected.size||reviewed.some(r=>r.state!=='ready');
     for(const e of pick.querySelectorAll('input'))e.disabled=busy||(!e.checked&&selected.size===10);
     for(const e of details.querySelectorAll('button,select'))e.disabled=busy;
   }
@@ -74,6 +75,7 @@ export function mountFalconReview(root,source,call){
     sync();
   }
   async function edit(card,r){
+    if(editing()){notice.textContent='طبّق تعديل المنطقة المفتوح أو الغيه الأول.';return;}
     const form=node('div','','stack');
     const opts=(label,items)=>{const field=node('label',label+' ');const s=node('select','','input');const empty=node('option','اختر');empty.value='';s.append(empty);for(const i of items){const o=node('option',i.name);o.value=String(i.id);s.append(o);}field.append(s);return {field,s};};
     const cat=await api('falcon.catalog',{});const service=opts('الخدمة',cat.services),zone=opts('المنطقة',[]),sub=opts('المنطقة الفرعية',[]);
@@ -88,7 +90,8 @@ export function mountFalconReview(root,source,call){
     }
     form.append(node('p','منطقة المتجر: '+(r.regionKey||r.area||'غير محددة')),service.field,zone.field,sub.field,button('استخدم لهذا الأوردر فقط',()=>run(()=>apply(false))));
     if(r.regionKey)form.append(button('حفظ الربط الافتراضي',()=>run(()=>apply(true))));
-    card.querySelector('[data-falcon-editor]')?.remove();form.dataset.falconEditor='true';card.append(form);
+    form.append(button('إلغاء تعديل المنطقة',()=>{if(!busy){form.remove();sync();notice.textContent='تم إلغاء التعديل.';}}));
+    form.dataset.falconEditor='true';card.append(form);
   }
   sync();
 }
