@@ -13,6 +13,7 @@ const stateLabel={ready:'جاهز للمراجعة',destination_missing:'محت�
 const fieldLabel={recipientName:'اسم المستلمة',recipientAddress:'العنوان',recipientMobile:'الموبايل',recipientZoneId:'المنطقة',recipientSubzoneId:'المنطقة الفرعية',price:'مبلغ التحصيل',refNumber:'رقم الأوردر',serviceId:'الخدمة'};
 // Why a row stopped, in words, from the server's state, reason and field names (never Falcon's raw text).
 function why(r){
+  if(r.state==='ready'&&r.suggested)return 'المنطقة الفرعية «'+r.subzone+'» اتختارت من كلمات العنوان. راجعها، ولو غلط اضغط «تحديد / تعديل المنطقة».';
   if(r.state==='name_too_long')return 'اسم المستلمة '+r.nameLength+' حرف، والحد '+r.maxLength+'. غالبًا العنوان مكتوب في خانة الاسم: صلّح الاسم في الطلب وراجعه تاني.';
   if(r.state!=='check_required'||!r.reason)return '';
   const fields=(Array.isArray(r.fields)?r.fields:[]).map(f=>fieldLabel[f]||f).join('، ');
@@ -149,7 +150,7 @@ export function mountFalconReview(root,source,call){
     details.replaceChildren();
     for(const r of reviewed){
       const card=node('section','','card stack');if(r.state!=='ready')card.append(identity(r.code,r));
-      card.append(node('b',r.state==='check_required'&&r.reason?'فالكون رفض الطلب':stateLabel[r.state]||'راجع الطلب'));if(why(r))card.append(node('p',why(r)));card.append(reference(r.code));
+      card.append(node('b',r.state==='ready'&&r.suggested?'مقترح – راجعه':r.state==='check_required'&&r.reason?'فالكون رفض الطلب':stateLabel[r.state]||'راجع الطلب'));if(why(r))card.append(node('p',why(r)));card.append(reference(r.code));
       if(r.state==='ready'){
         card.append(node('bdi',orderLabel(byCode.get(r.code)||{public_order_code:r.code}),'code'),productBlock(byCode.get(r.code)));
         for(const [k,v] of [['الاسم',r.recipientName],['الموبايل',r.recipientMobile],['العنوان',r.address],['الخدمة',r.service],['المنطقة',r.zone],['المنطقة الفرعية',r.subzone],['مبلغ التحصيل',money(r.priceMinor)]])card.append(node('p',k+': '+v));
@@ -168,15 +169,20 @@ export function mountFalconReview(root,source,call){
     const cat=await api('falcon.catalog',{});const service=opts('الخدمة',cat.services),zone=opts('المنطقة',[]),sub=opts('المنطقة الفرعية',[]);
     function replace(s,items){const blank=node('option','اختر');blank.value='';s.replaceChildren(blank);for(const i of items){const o=node('option',i.name);o.value=String(i.id);s.append(o);}}
     service.s.addEventListener('change',()=>run(async()=>{replace(zone.s,[]);replace(sub.s,[]);if(service.s.value)replace(zone.s,(await api('falcon.catalog',{serviceId:Number(service.s.value)})).zones);}));
-    zone.s.addEventListener('change',()=>run(async()=>{replace(sub.s,[]);if(zone.s.value)replace(sub.s,(await api('falcon.catalog',{serviceId:Number(service.s.value),zoneId:Number(zone.s.value)})).subzones);}));
+    // A governorate with several subzones is chosen per order; only a one-subzone governorate can have a default.
+    zone.s.addEventListener('change',()=>run(async()=>{replace(sub.s,[]);saveDefault.style.display='';if(zone.s.value){const subs=(await api('falcon.catalog',{serviceId:Number(service.s.value),zoneId:Number(zone.s.value)})).subzones;replace(sub.s,subs);saveDefault.style.display=subs.length>1?'none':'';}}));
     function ids(){return {serviceId:Number(service.s.value),zoneId:Number(zone.s.value),subzoneId:Number(sub.s.value)};}
     async function apply(save){
       const i=ids();if(Object.values(i).some(n=>!n)){notice.textContent='اختار الخدمة والمنطقة والمنطقة الفرعية.';return;}
-      if(save){if(!r.regionKey||!window.confirm('حفظ الربط الافتراضي لهذه المنطقة للأوردرات القادمة؟'))return;await api('falcon.map_region',{regionKey:r.regionKey,...i});}
+      if(save){if(!r.regionKey||!window.confirm('حفظ الربط الافتراضي لهذه المنطقة للأوردرات القادمة؟'))return;
+        const m=await call('falcon.map_region',{regionKey:r.regionKey,...i});
+        if(m.outcome==='per_order_only'){notice.textContent='المحافظة دي فيها مناطق فرعية كتير: اختار المنطقة لكل أوردر لوحده.';return;}
+        if(m.outcome!=='ok'&&m.outcome!=='saved')throw Error(m.outcome||'unavailable');}
       const out=await api('falcon.preview',{orders:[{code:r.code,...i}]});dispatchEnabled=dispatchEnabled&&out.dispatchEnabled===true;reviewed=reviewed.map(x=>x.code===r.code?out.rows[0]:x);draw();
     }
     form.append(node('p','منطقة المتجر: '+(r.regionKey||r.area||'غير محددة')),service.field,zone.field,sub.field,button('استخدم لهذا الأوردر فقط',()=>run(()=>apply(false))));
-    if(r.regionKey)form.append(button('حفظ الربط الافتراضي',()=>run(()=>apply(true))));
+    const saveDefault=button('حفظ الربط الافتراضي',()=>run(()=>apply(true)));
+    if(r.regionKey)form.append(saveDefault);
     form.append(button('إلغاء تعديل المنطقة',()=>{if(!busy){form.remove();sync();notice.textContent='تم إلغاء التعديل.';}}));
     form.dataset.falconEditor='true';card.append(form);
   }
