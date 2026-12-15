@@ -9,7 +9,17 @@ const button=(text,fn,cls='btn btn-soft falcon-secondary',iconName='')=>{
   if(iconName){const s=node('span');render(s,html`${icon(iconName)}`);b.prepend(...s.childNodes);}
   b.addEventListener('click',e=>{pressed=b;fn(e);});return b;
 };
-const stateLabel={ready:'جاهز للمراجعة',destination_missing:'محتاج تحديد منطقة',already_sent:'مرحل بالفعل',sent:'تم الترحيل',check_required:'نتيجة غير مؤكدة — راجع رقم الأوردر',not_attempted:'لم يتم الإرسال',changed:'الطلب تغير — راجعه مجددًا',ineligible:'غير مؤهل'};
+const stateLabel={ready:'جاهز للمراجعة',destination_missing:'محتاج تحديد منطقة',already_sent:'مرحل بالفعل',sent:'تم الترحيل',check_required:'نتيجة غير مؤكدة — راجع رقم الأوردر',not_attempted:'لم يتم الإرسال',changed:'الطلب تغير — راجعه مجددًا',ineligible:'غير مؤهل',name_too_long:'الاسم طويل — صلّحه قبل الترحيل'};
+const fieldLabel={recipientName:'اسم المستلمة',recipientAddress:'العنوان',recipientMobile:'الموبايل',recipientZoneId:'المنطقة',recipientSubzoneId:'المنطقة الفرعية',price:'مبلغ التحصيل',refNumber:'رقم الأوردر',serviceId:'الخدمة'};
+// Why a row stopped, in words, from the server's state, reason and field names (never Falcon's raw text).
+function why(r){
+  if(r.state==='name_too_long')return 'اسم المستلمة '+r.nameLength+' حرف، والحد '+r.maxLength+'. غالبًا العنوان مكتوب في خانة الاسم: صلّح الاسم في الطلب وراجعه تاني.';
+  if(r.state!=='check_required'||!r.reason)return '';
+  const fields=(Array.isArray(r.fields)?r.fields:[]).map(f=>fieldLabel[f]||f).join('، ');
+  if(r.reason==='validation')return 'فالكون رفض الشحنة بسبب: '+(fields||'بيانات غير مقبولة')+'. صلّح البيانات، واتأكد من لوحة فالكون إن مفيش شحنة اتعملت قبل أي محاولة.';
+  if(r.reason==='permission')return 'فالكون رفض الطلب: الحساب مش مسموحله بالعملية دي.';
+  return 'فالكون رجّع خطأ ('+r.reason+'). اتأكد من لوحة فالكون قبل أي محاولة.';
+}
 const money=minor=>new Intl.NumberFormat('ar-EG',{style:'currency',currency:'EGP'}).format(minor/100);
 const choice=r=>({code:r.code,serviceId:r.serviceId,zoneId:r.zoneId,subzoneId:r.subzoneId,revision:r.revision});
 export function mountFalconReview(root,source,call){
@@ -139,7 +149,7 @@ export function mountFalconReview(root,source,call){
     details.replaceChildren();
     for(const r of reviewed){
       const card=node('section','','card stack');if(r.state!=='ready')card.append(identity(r.code,r));
-      card.append(node('b',stateLabel[r.state]||'راجع الطلب'),reference(r.code));
+      card.append(node('b',r.state==='check_required'&&r.reason?'فالكون رفض الطلب':stateLabel[r.state]||'راجع الطلب'));if(why(r))card.append(node('p',why(r)));card.append(reference(r.code));
       if(r.state==='ready'){
         card.append(node('bdi',orderLabel(byCode.get(r.code)||{public_order_code:r.code}),'code'),productBlock(byCode.get(r.code)));
         for(const [k,v] of [['الاسم',r.recipientName],['الموبايل',r.recipientMobile],['العنوان',r.address],['الخدمة',r.service],['المنطقة',r.zone],['المنطقة الفرعية',r.subzone],['مبلغ التحصيل',money(r.priceMinor)]])card.append(node('p',k+': '+v));
