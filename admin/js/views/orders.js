@@ -7,7 +7,7 @@ import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
 // rev on this import: falcon-review.js changed in this release and Pages caches unversioned modules for 10 minutes.
-import { mountFalconReview } from '../falcon-review.js?rev=20261215-falcon-buttons';
+import { mountFalconReview } from '../falcon-review.js?rev=20261215-picker-sent';
 import { falconBadges } from '../falcon-status.js';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];

@@ -25,8 +25,10 @@ const choice=r=>({code:r.code,serviceId:r.serviceId,zoneId:r.zoneId,subzoneId:r.
 export function mountFalconReview(root,source,call){
   if(!root)return;
   root.replaceChildren();
-  const confirmed=source.filter(o=>o.status==='confirmed'&&o.public_order_code);
-  const byCode=new Map(confirmed.map(o=>[o.public_order_code,o]));
+  // Any order with a Falcon shipment is listed but cannot be picked again; only confirmed, unsent orders can.
+  const shown=source.filter(o=>o.public_order_code&&(o.falcon||o.status==='confirmed'));
+  const confirmed=shown.filter(o=>!o.falcon),sentCount=shown.length-confirmed.length;
+  const byCode=new Map(shown.map(o=>[o.public_order_code,o]));
   function identity(code,reviewRow={}){
     const o=byCode.get(code)||{};
     const info=node('span');
@@ -47,7 +49,7 @@ export function mountFalconReview(root,source,call){
     line.append(link);return line;
   }
   const selected=new Set();let reviewed=[];let busy=false,dispatchEnabled=false;
-  const head=node('h3','مراجعة شحن فالكون'),count=node('p','','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
+  const head=node('h3','مراجعة شحن فالكون'),tally=node('p','مستني الترحيل: '+confirmed.length+' · اترحّل: '+sentCount),count=node('p','','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
   notice.setAttribute('role','status');
   const opener=button('اختيار الطلبات المؤكدة',()=>{pick.hidden=!pick.hidden;pick.style.display=pick.hidden?'none':'';},undefined,'check');
   pick.hidden=true;pick.style.display='none';
@@ -95,9 +97,10 @@ export function mountFalconReview(root,source,call){
     });
   });
   submit.className='btn btn-primary falcon-cta';submit.prepend(...(()=>{const s=node('span');render(s,html`${icon('truck')}`);return s.childNodes;})());submit.disabled=true;review.disabled=true;
-  root.append(head,opener,count,pick,details,notice,submit);
-  for(const o of confirmed){
+  root.append(head,tally,opener,count,pick,details,notice,submit);
+  for(const o of shown){
     const label=node('label','','row');const cb=node('input');cb.type='checkbox';cb.value=o.public_order_code;
+    if(o.falcon){cb.disabled=true;cb.dataset.sent='true';}
     cb.addEventListener('change',()=>{
       if(busy){cb.checked=selected.has(cb.value);return;}
       cb.checked?selected.add(cb.value):selected.delete(cb.value);
@@ -107,13 +110,15 @@ export function mountFalconReview(root,source,call){
     row.style.cssText='display:grid;gap:8px;min-width:0';
     label.style.cssText='display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;cursor:pointer';
     cb.style.cssText='width:20px;height:20px';
-    label.append(cb,identity(o.public_order_code));row.append(label,reference(o.public_order_code));pick.append(row);
+    label.append(cb,identity(o.public_order_code));row.append(label);
+    if(o.falcon){const done=o.falcon.state==='sent';const badge=node('span',done?'مرحل ✓':'قيد الإرسال — راجعه','badge '+(done?'info':'warn'));const line=node('div');line.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';line.append(badge);if(o.falcon.tracking){const t=node('bdi',o.falcon.tracking,'code');t.dir='ltr';line.append(t);}row.append(line);label.style.cursor='default';}
+    row.append(reference(o.public_order_code));pick.append(row);
   }
   if(confirmed.length){
-    const all=button('تحديد كل المؤكدة الظاهرة',()=>{
+    const all=button('تحديد كل اللي لسه ما اترحّلش',()=>{
       if(busy)return;
       const select=selected.size!==confirmed.length;selected.clear();
-      for(const cb of pick.querySelectorAll('input')){cb.checked=select;if(select)selected.add(cb.value);}
+      for(const cb of pick.querySelectorAll('input:not([data-sent])')){cb.checked=select;if(select)selected.add(cb.value);}
       dispatchEnabled=false;reviewed=[];details.replaceChildren();notice.textContent='';sync();
     });
     all.className='btn btn-sm falcon-link';all.dataset.chooseAll='true';pick.prepend(all);
@@ -123,11 +128,11 @@ export function mountFalconReview(root,source,call){
   function sync(){
     count.textContent='المختار: '+selected.size+' من '+confirmed.length;
     const all=pick.querySelector('[data-choose-all]');
-    if(all){all.disabled=busy;all.textContent=selected.size===confirmed.length?'إلغاء تحديد الكل':'تحديد كل المؤكدة الظاهرة';}
+    if(all){all.disabled=busy;all.textContent=selected.size===confirmed.length?'إلغاء تحديد الكل':'تحديد كل اللي لسه ما اترحّلش';}
     review.disabled=busy||selected.size===0;
     submit.hidden=!dispatchEnabled;submit.style.display=dispatchEnabled?'':'none';
     submit.disabled=!dispatchEnabled||busy||editing()||!reviewed.length||reviewed.length!==selected.size||reviewed.some(r=>r.state!=='ready');
-    for(const e of pick.querySelectorAll('input'))e.disabled=busy;
+    for(const e of pick.querySelectorAll('input'))e.disabled=busy||e.dataset.sent==='true';
     for(const e of details.querySelectorAll('button,select'))e.disabled=busy;
   }
   async function api(op,args){
