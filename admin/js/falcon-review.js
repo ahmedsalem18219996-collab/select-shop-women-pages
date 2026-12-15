@@ -1,7 +1,14 @@
 import {orderLabel,productBlock} from './order-cards.js';
+import {html,icon,render} from './ui.js';
 // Owner-only UI. No customer details or credentials are persisted in browser storage.
 const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
-const button=(text,fn)=>{const b=node('button',text,'btn');b.type='button';b.addEventListener('click',fn);return b;};
+// Admin button classes: secondary = outline blue, link = blue text, primary set on submit below.
+let pressed=null;
+const button=(text,fn,cls='btn btn-soft falcon-secondary',iconName='')=>{
+  const b=node('button',text,cls);b.type='button';
+  if(iconName){const s=node('span');render(s,html`${icon(iconName)}`);b.prepend(...s.childNodes);}
+  b.addEventListener('click',e=>{pressed=b;fn(e);});return b;
+};
 const stateLabel={ready:'جاهز للمراجعة',destination_missing:'محتاج تحديد منطقة',already_sent:'مرحل بالفعل',sent:'تم الترحيل',check_required:'نتيجة غير مؤكدة — راجع رقم الأوردر',not_attempted:'لم يتم الإرسال',changed:'الطلب تغير — راجعه مجددًا',ineligible:'غير مؤهل'};
 const money=minor=>new Intl.NumberFormat('ar-EG',{style:'currency',currency:'EGP'}).format(minor/100);
 const choice=r=>({code:r.code,serviceId:r.serviceId,zoneId:r.zoneId,subzoneId:r.subzoneId,revision:r.revision});
@@ -32,7 +39,7 @@ export function mountFalconReview(root,source,call){
   const selected=new Set();let reviewed=[];let busy=false,dispatchEnabled=false;
   const head=node('h3','مراجعة شحن فالكون'),count=node('p','','muted'),notice=node('p','','muted'),pick=node('div','','stack'),details=node('div','','stack');
   notice.setAttribute('role','status');
-  const opener=button('اختيار الطلبات المؤكدة',()=>{pick.hidden=!pick.hidden;pick.style.display=pick.hidden?'none':'';});
+  const opener=button('اختيار الطلبات المؤكدة',()=>{pick.hidden=!pick.hidden;pick.style.display=pick.hidden?'none':'';},undefined,'check');
   pick.hidden=true;pick.style.display='none';
   const batchSize=10;
   function checkedRows(result,orders){
@@ -52,7 +59,7 @@ export function mountFalconReview(root,source,call){
       rows.push(...checkedRows(r,batch));allowed=allowed&&r.dispatchEnabled===true;
     }
     dispatchEnabled=allowed;reviewed=rows;draw();notice.textContent=dispatchEnabled?'راجع الوجهات والمبالغ قبل التأكيد.':'مراجعة فقط — الترحيل لفالكون متوقف.';
-  }));
+  }),undefined,'search');
   const editing=()=>!!details.querySelector('[data-falcon-editor]');
   const submit=button('تأكيد وترحيل المختار',async()=>{
     if(!dispatchEnabled||editing()||!reviewed.length||reviewed.some(r=>r.state!=='ready')||reviewed.length!==selected.size||busy)return;
@@ -77,7 +84,7 @@ export function mountFalconReview(root,source,call){
       draw();
     });
   });
-  submit.className='btn btn-primary';submit.disabled=true;review.disabled=true;
+  submit.className='btn btn-primary falcon-cta';submit.prepend(...(()=>{const s=node('span');render(s,html`${icon('truck')}`);return s.childNodes;})());submit.disabled=true;review.disabled=true;
   root.append(head,opener,count,pick,details,notice,submit);
   for(const o of confirmed){
     const label=node('label','','row');const cb=node('input');cb.type='checkbox';cb.value=o.public_order_code;
@@ -99,7 +106,7 @@ export function mountFalconReview(root,source,call){
       for(const cb of pick.querySelectorAll('input')){cb.checked=select;if(select)selected.add(cb.value);}
       dispatchEnabled=false;reviewed=[];details.replaceChildren();notice.textContent='';sync();
     });
-    all.dataset.chooseAll='true';pick.prepend(all);
+    all.className='btn btn-sm falcon-link';all.dataset.chooseAll='true';pick.prepend(all);
   }
   pick.append(review);
   if(!confirmed.length)pick.prepend(node('p','لا توجد طلبات مؤكدة في القائمة الحالية.','muted'));
@@ -119,10 +126,14 @@ export function mountFalconReview(root,source,call){
     return r;
   }
   async function run(fn){
-    if(busy)return;busy=true;notice.textContent='جاري التنفيذ…';sync();
+    if(busy)return;busy=true;notice.textContent='جاري التنفيذ…';
+    // The pressed button shows a spinner and "جاري التنفيذ…" until the call ends.
+    const b=pressed&&root.contains(pressed)?pressed:null,label=b?[...b.childNodes]:[];
+    if(b){const spin=node('span','','spin');spin.setAttribute('aria-hidden','true');b.replaceChildren(spin,'جاري التنفيذ…');b.setAttribute('aria-busy','true');}
+    sync();
     try {await fn();if(notice.textContent==='جاري التنفيذ…')notice.textContent='تمت المراجعة.';}
     catch {notice.textContent='الخدمة غير متاحة أو غير مفعلة. لم يتم تأكيد أي إرسال.';}
-    finally{busy=false;sync();}
+    finally{busy=false;if(b){b.replaceChildren(...label);b.removeAttribute('aria-busy');}sync();}
   }
   function draw(){
     details.replaceChildren();
@@ -135,7 +146,7 @@ export function mountFalconReview(root,source,call){
       }
       if(r.tracking){card.append(node('p','رقم التتبع: '+r.tracking));if(r.falconStatus)card.append(node('p','حالة الشحنة: '+r.falconStatus));try{const url=new URL(r.trackingUrl);if(url.protocol==='https:'){const a=node('a','تتبع الشحنة');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';card.append(a);}}catch{/* invalid URL omitted */}}
       if(r.state==='check_required')card.append(button('مراجعة رقم الأوردر فقط',()=>run(async()=>{const out=await api('falcon.reconcile',{code:r.code});reviewed=reviewed.map(x=>x.code===r.code?out.row:x);draw();})));
-      if(['ready','destination_missing'].includes(r.state))card.append(button('تحديد / تعديل المنطقة',()=>run(()=>edit(card,r))));
+      if(['ready','destination_missing'].includes(r.state))card.append(button('تحديد / تعديل المنطقة',()=>run(()=>edit(card,r)),'btn btn-sm falcon-link'));
       details.append(card);
     }
     sync();

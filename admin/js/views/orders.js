@@ -6,7 +6,8 @@ import { chooseOrderReason, mountOrderFollowup, mountTodayCalls, snapshotItems }
 import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
-import { mountFalconReview } from '../falcon-review.js';
+// rev on this import: falcon-review.js changed in this release and Pages caches unversioned modules for 10 minutes.
+import { mountFalconReview } from '../falcon-review.js?rev=20261215-falcon-buttons';
 import { falconBadges } from '../falcon-status.js';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
@@ -123,7 +124,7 @@ async function renderList({ el, query, session, can }) {
   const canRefreshFalcon = session?.role === 'owner' && can('shipping.manage');
   render(el, html`<div class="page">
     <div class="page-head"><div><h2>${t('orders.title')}</h2><p>${t('orders.subtitle')}</p></div>
-      <div class="actions">${canRefreshFalcon ? html`<button type="button" class="btn btn-ghost" data-falcon-refresh>${icon('truck')}تحديث حالات فالكون</button>` : ''}
+      <div class="actions">${canRefreshFalcon ? html`<button type="button" class="btn btn-soft falcon-secondary" data-falcon-refresh>${icon('refresh')}تحديث حالات فالكون</button>` : ''}
       ${session?.role === 'owner' ? html`<button type="button" class="btn btn-primary" data-export-shipping>تنزيل شيت الشحن (Excel)</button>` : ''}</div></div>
     ${canRefreshFalcon ? html`<p class="muted" role="status" data-falcon-refresh-status style="font-size:12px"></p>` : ''}
     ${session?.role === 'owner' ? html`<p class="muted" style="font-size:12px">ينزّل الأوردرات المؤكدة حسب الفلتر الحالي (حتى 99 أوردر في كل ملف). الملف فيه بيانات العملاء؛ شاركه مع شركة الشحن فقط.</p>` : ''}
@@ -181,14 +182,21 @@ async function renderList({ el, query, session, can }) {
   $('[data-falcon-refresh]', el)?.addEventListener('click', async (e) => {
     const line = $('[data-falcon-refresh-status]', el);
     line.textContent = 'جاري قراءة الحالات من فالكون… (قراءة فقط)';
-    const r = await withBusy(e.currentTarget, () => call('falcon.refresh_statuses', {}));
+    const btn = e.currentTarget, label = btn.innerHTML;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    btn.innerHTML = '<span class="spin" aria-hidden="true"></span>جاري التنفيذ…';
+    const r = await call('falcon.refresh_statuses', {}).finally(() => { if (btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.innerHTML = label; } });
     if (!el.isConnected) return;
+    // Falcon error code/reason only (no raw upstream text), so "not found" never hides a failed query.
+    const errs = (list) => (Array.isArray(list) ? list : []).slice(0, 3)
+      .map((x) => [x.stage === 'code' ? 'برقم التتبع' : x.stage === 'ref' ? 'برقم الأوردر' : '', x.error, x.reason].filter(Boolean).join(' ')).join('، ');
     const s = r.outcome === 'ok' ? r.summary : null;
-    if (!s) { line.textContent = 'تعذّر التحديث دلوقتي. مفيش أي حاجة اتغيرت.'; fail(r); return; }
+    if (!s) { line.textContent = 'تعذّر التحديث دلوقتي. مفيش أي حاجة اتغيرت.' + (r.error ? ` (خطأ فالكون: ${errs([r])})` : ''); fail(r); return; }
     line.textContent = `اتحدّث ${fmtNum(s.updated)} من ${fmtNum(s.checked)} شحنة` +
-      (s.notFound ? ` · ${fmtNum(s.notFound)} مش لاقيها فالكون` : '') +
+      ` · لقيتها برقم التتبع ${fmtNum(s.foundByCode)} · برقم الأوردر ${fmtNum(s.foundByRef)} · مش لاقيها ${fmtNum(s.notFound)}` +
       (s.mismatched ? ` · ${fmtNum(s.mismatched)} رقم تتبع مختلف (محتاج مراجعة)` : '') +
-      (s.failed ? ` · ${fmtNum(s.failed)} فشلت` : '');
+      (s.failed ? ` · ${fmtNum(s.failed)} فشلت` : '') +
+      (r.errors?.length ? ` · أخطاء من فالكون: ${errs(r.errors)}` : '');
     load();
   });
   await load();

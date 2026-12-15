@@ -218,3 +218,17 @@ body::after{display:none}
 .island{background:var(--glass-2);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
   .card,.row-card,.table-wrap,.sidebar,.topbar,.tabbar,.sheet{background:var(--surface)!important}}
+
+/* ---------- Falcon actions (owner, 2026-12-15): primary = filled blue, secondary = outline blue, link = blue text.
+   Clear disabled and busy states; full width and 44px tap targets on phones. Existing tokens only. ---------- */
+.falcon-secondary{border:1px solid var(--primary)!important;color:var(--primary)!important;font-weight:600}
+.falcon-secondary:hover:not(:disabled){background:var(--info-bg)!important}
+.falcon-link{background:transparent!important;border:1px solid transparent!important;box-shadow:none!important;color:var(--primary)!important;font-weight:600}
+.falcon-link:hover:not(:disabled){background:var(--info-bg)!important}
+.falcon-cta{font-weight:600}
+.falcon-cta,.falcon-secondary,.falcon-link{min-height:44px}
+:is(.falcon-cta,.falcon-secondary,.falcon-link):disabled{opacity:1;background:var(--surface-2)!important;color:var(--muted)!important;border:1px dashed var(--line-2)!important;box-shadow:none!important;backdrop-filter:none}
+.falcon-cta:disabled::after{display:none}
+:is(.falcon-cta,.falcon-secondary,.falcon-link)[aria-busy="true"]{cursor:progress;color:var(--primary)!important;border-style:solid!important}
+@media(max-width:640px){.falcon-cta,.falcon-secondary,.falcon-link{width:100%}}
+@media(min-width:641px){.falcon-cta,.falcon-secondary,.falcon-link{width:auto;justify-self:start;align-self:flex-start}}
