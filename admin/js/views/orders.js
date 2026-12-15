@@ -119,10 +119,13 @@ async function pilotOrder(el) {
 
 async function renderList({ el, query, session, can }) {
   if(query.get('pilot')==='falcon' && session?.role==='owner' && can('shipping.manage'))return pilotOrder(el);
-  const state = { q: query.get('q') || '', status: query.get('status') ?? 'active', stage: query.get('stage') || '' };
+  const state = { q: query.get('q') || '', status: query.get('status') ?? 'active', stage: query.get('stage') || '', falcon: query.get('falcon') || '' };
+  const canRefreshFalcon = session?.role === 'owner' && can('shipping.manage');
   render(el, html`<div class="page">
     <div class="page-head"><div><h2>${t('orders.title')}</h2><p>${t('orders.subtitle')}</p></div>
-      ${session?.role === 'owner' ? html`<button type="button" class="btn btn-primary" data-export-shipping>تنزيل شيت الشحن (Excel)</button>` : ''}</div>
+      <div class="actions">${canRefreshFalcon ? html`<button type="button" class="btn btn-ghost" data-falcon-refresh>${icon('truck')}تحديث حالات فالكون</button>` : ''}
+      ${session?.role === 'owner' ? html`<button type="button" class="btn btn-primary" data-export-shipping>تنزيل شيت الشحن (Excel)</button>` : ''}</div></div>
+    ${canRefreshFalcon ? html`<p class="muted" role="status" data-falcon-refresh-status style="font-size:12px"></p>` : ''}
     ${session?.role === 'owner' ? html`<p class="muted" style="font-size:12px">ينزّل الأوردرات المؤكدة حسب الفلتر الحالي (حتى 99 أوردر في كل ملف). الملف فيه بيانات العملاء؛ شاركه مع شركة الشحن فقط.</p>` : ''}
     ${session?.role === 'owner' && can('shipping.manage') ? html`<section class="card stack" data-falcon-review aria-label="ترحيل لفالكون" style="margin-bottom:14px"></section>` : ''}
     <section class="card stack" aria-label="اتصالات النهارده" data-today-calls style="margin-bottom:14px"></section>
@@ -134,6 +137,7 @@ async function renderList({ el, query, session, can }) {
       <div class="chips" role="group" aria-label="${t('products.status')}" style="justify-content:flex-end">
         ${['active', '', 'pending', 'confirmed', 'cancelled'].map((s) => html`<button class="chip" data-status="${s}" aria-pressed="${state.status === s}">${s === 'active' ? 'الجارية' : s ? t('status.' + s) : t('app.all')}</button>`)}</div></div>
     <div class="chips" role="group" aria-label="${t('orders.stageFilter')}">${['', 'none', 'preparing', 'shipped', 'delivered', 'return_requested', 'returned'].map((s) => html`<button class="chip" data-stage="${s}" aria-pressed="${state.stage === s}">${s ? t('stage.' + s) : t('orders.stageFilter')}</button>`)}</div>
+    <div class="chips" role="group" aria-label="متابعة فالكون">${[['', 'كل الطلبات'], ['returns', 'المرتجعات'], ['followup', 'محتاج متابعة']].map(([f, label]) => html`<button class="chip" data-falcon-filter="${f}" aria-pressed="${state.falcon === f}">${label}</button>`)}</div>
     <div id="results">${skRows(6)}</div></div>`);
   $('[data-export-shipping]', el)?.addEventListener('click',e=>exportShippingCsv(e.currentTarget,state));
   void mountTodayCalls($('[data-today-calls]', el), { canManage: can('orders.manage'), call });
@@ -143,7 +147,9 @@ async function renderList({ el, query, session, can }) {
     const request = ++lastLoad;
     // Active view queries both states independently; cancelled history stays available via its tab.
     // We never delete, mutate, or silently count cancelled tests as active customer orders.
-    const responses = state.status === 'active'
+    // Falcon follow-up lists come from the shipment ledger, not from order status or stage.
+    const responses = state.falcon ? [await call('falcon.followup', { filter: state.falcon })]
+      : state.status === 'active'
       ? await Promise.all(['pending', 'confirmed'].map(status => call('orders.list', {
           q: state.q || null, status, stage: state.stage || null
         })))
@@ -151,13 +157,13 @@ async function renderList({ el, query, session, can }) {
     if (request !== lastLoad) return;
     const error = responses.find(r => r.outcome !== 'ok' || !Array.isArray(r.data));
     if (error) { fail(error); return; }
-    const rows = state.status === 'active'
+    const rows = state.falcon ? responses[0].data : state.status === 'active'
       ? responses.flatMap(r => r.data).sort((a, b) =>
           String(b.created_at).localeCompare(String(a.created_at)) ||
           String(b.public_order_code).localeCompare(String(a.public_order_code))).slice(0, 100)
       : responses[0].data;
     mountFalconReview($('[data-falcon-review]', el), rows, call);
-    if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${t('orders.empty')}</b></div>`); return; }
+    if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${state.falcon ? 'مفيش طلبات هنا دلوقتي' : t('orders.empty')}</b>${state.falcon ? html`<p class="muted">القائمة دي بتتبني من آخر «تحديث حالات فالكون».</p>` : ''}</div>`); return; }
     render(results, html`
       <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:minmax(0,1fr) auto;height:auto" href="#/orders/${o.public_order_code}">
         <span class="row-main"><b>${o.buyer_name}</b><span class="row-meta"><bdi class="code">${orderLabel(o)}</bdi><span>${o.delivery_region_label}</span><span>${ago(o.created_at)}</span></span></span>
@@ -171,6 +177,20 @@ async function renderList({ el, query, session, can }) {
   $('#q', el).addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); load(); }, 350));
   $$('[data-status]', el).forEach((b) => b.addEventListener('click', () => { state.status = b.dataset.status; $$('[data-status]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); load(); }));
   $$('[data-stage]', el).forEach((b) => b.addEventListener('click', () => { state.stage = b.dataset.stage; $$('[data-stage]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); load(); }));
+  $$('[data-falcon-filter]', el).forEach((b) => b.addEventListener('click', () => { state.falcon = b.dataset.falconFilter; $$('[data-falcon-filter]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); load(); }));
+  $('[data-falcon-refresh]', el)?.addEventListener('click', async (e) => {
+    const line = $('[data-falcon-refresh-status]', el);
+    line.textContent = 'جاري قراءة الحالات من فالكون… (قراءة فقط)';
+    const r = await withBusy(e.currentTarget, () => call('falcon.refresh_statuses', {}));
+    if (!el.isConnected) return;
+    const s = r.outcome === 'ok' ? r.summary : null;
+    if (!s) { line.textContent = 'تعذّر التحديث دلوقتي. مفيش أي حاجة اتغيرت.'; fail(r); return; }
+    line.textContent = `اتحدّث ${fmtNum(s.updated)} من ${fmtNum(s.checked)} شحنة` +
+      (s.notFound ? ` · ${fmtNum(s.notFound)} مش لاقيها فالكون` : '') +
+      (s.mismatched ? ` · ${fmtNum(s.mismatched)} رقم تتبع مختلف (محتاج مراجعة)` : '') +
+      (s.failed ? ` · ${fmtNum(s.failed)} فشلت` : '');
+    load();
+  });
   await load();
 }
 
