@@ -85,3 +85,33 @@ test('staff without shipping.manage do not get the refresh button', async ({ pag
   await expect(page.getByRole('button', { name: 'المرتجعات' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'تحديث حالات فالكون' })).toHaveCount(0);
 });
+
+test('refresh shows every count and Falcon errors, so "not found" never hides a failed query', async ({ page }) => {
+  await openAs(page, { refresh: { outcome: 'ok', summary: { checked: 1, updated: 0, foundByCode: 0, foundByRef: 0, notFound: 0, mismatched: 0, failed: 1 },
+    errors: [{ stage: 'code', error: 'upstream_error', reason: 'schema' }] } });
+  await page.getByRole('button', { name: 'تحديث حالات فالكون' }).click();
+  const line = page.locator('[data-falcon-refresh-status]');
+  await expect(line).toContainText('لقيتها برقم التتبع 0 · برقم الأوردر 0 · مش لاقيها 0');
+  await expect(line).toContainText('أخطاء من فالكون: برقم التتبع upstream_error schema');
+});
+
+test('Falcon buttons: refresh is an outline button, busy while reading, and 44px tall', async ({ page }) => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  await openAs(page);
+  // Registered after the fixture so it runs first and holds only the refresh call.
+  await page.route('**/women-admin/call', async (route, request) => {
+    if (request.method() === 'POST' && request.postDataJSON().op === 'falcon.refresh_statuses') await gate;
+    return route.fallback();
+  });
+  const button = page.locator('[data-falcon-refresh]');
+  await expect(button).toHaveClass(/falcon-secondary/);
+  expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await expect(button).toContainText('جاري التنفيذ…');
+  await expect(button).toBeDisabled();
+  release();
+  await expect(button).toHaveText('تحديث حالات فالكون');
+  await expect(button).toBeEnabled();
+});
