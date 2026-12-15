@@ -7,6 +7,7 @@ import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
 import { mountFalconReview } from '../falcon-review.js';
+import { falconBadges } from '../falcon-status.js';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
 const NEXT = { null: ['preparing'], preparing: ['shipped'], shipped: ['delivered', 'returned'], delivered: ['return_requested'], return_requested: ['returned', 'delivered'] };
@@ -160,11 +161,11 @@ async function renderList({ el, query, session, can }) {
     render(results, html`
       <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:minmax(0,1fr) auto;height:auto" href="#/orders/${o.public_order_code}">
         <span class="row-main"><b>${o.buyer_name}</b><span class="row-meta"><bdi class="code">${orderLabel(o)}</bdi><span>${o.delivery_region_label}</span><span>${ago(o.created_at)}</span></span></span>
-        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span><span style="grid-column:1/-1;min-width:0">${itemCards(o)}</span></a>`)}</div>
+        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span>${o.falcon ? html`<span class="row" style="grid-column:1/-1;flex-wrap:wrap;gap:6px">${falconBadges(o, { link: false })}</span>` : ''}<span style="grid-column:1/-1;min-width:0">${itemCards(o)}</span></a>`)}</div>
       <div class="table-wrap desk-only"><table class="t"><thead><tr><th>#</th><th>${t('orders.customer')}</th><th>${t('orders.region')}</th><th>${t('orders.items')}</th><th>${t('orders.total')}</th><th>${t('products.status')}</th><th>${t('orders.fulfillment')}</th><th></th></tr></thead>
         <tbody>${rows.map((o) => html`<tr><td><a class="rowlink code" href="#/orders/${o.public_order_code}"><bdi>${orderLabel(o)}</bdi></a></td>
           <td>${o.buyer_name}<br><small class="muted ltr">${o.buyer_phone}</small></td><td>${o.delivery_region_label}</td><td style="min-width:225px">${o.card_items?.length?itemCards(o):fmtNum(o.item_quantity)}</td>
-          <td class="num"><b>${money(o.grand_total_minor)}</b></td><td>${statusBadge(o.status)}</td><td>${o.stage ? statusBadge(o.stage) : html`<span class="muted">—</span>`}</td>
+          <td class="num"><b>${money(o.grand_total_minor)}</b></td><td>${statusBadge(o.status)}</td><td>${o.stage ? statusBadge(o.stage) : o.falcon ? '' : html`<span class="muted">—</span>`}${o.falcon ? html`<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:4px">${falconBadges(o)}</div>` : ''}</td>
           <td class="muted">${ago(o.created_at)}</td></tr>`)}</tbody></table></div>`);
   };
   $('#q', el).addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); load(); }, 350));
@@ -236,7 +237,7 @@ async function renderDetail(ctx, code) {
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   render(el, html`<div class="page">
     <div class="page-head"><div><a class="btn btn-ghost btn-sm" href="#/orders">${icon(document.dir === 'rtl' ? 'chev' : 'chevBack')}${t('nav.orders')}</a>
-      <h2 style="margin-top:8px" class="code"><bdi>${orderLabel(o)}</bdi></h2><p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p></div>
+      <h2 style="margin-top:8px" class="code"><bdi>${orderLabel(o)}</bdi></h2><p class="row">${statusBadge(o.status)}${stage ? statusBadge(stage) : ''}<span class="muted">${date(o.created_at)}</span></p>${o.falcon ? html`<p class="row" style="flex-wrap:wrap;gap:6px">${falconBadges(o)}</p>` : ''}</div>
       ${can('orders.manage') ? html`<div class="actions">
         ${slip ? html`<button type="button" class="btn btn-ghost" data-shipping-slip>${icon('truck')}بوليصة الشحن</button>` : ''}
         ${(o.allowed_transitions || []).includes('confirmed') ? html`<button class="btn btn-primary" data-to="confirmed">${icon('check')}${t('orders.confirm')}</button>` : ''}
