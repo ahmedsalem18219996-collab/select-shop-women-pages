@@ -23,7 +23,7 @@ export function itemFacts(i){
   for(const name of ['اللون','المقاس'])if(!facts.some(([n])=>n===name))facts.push([name,'غير مسجل']);
   return facts;
 }
-function picture(item,eager){
+export function picture(item,eager){
   const path=item.photo;
   if(typeof path!=='string'||!/^media\/[a-zA-Z0-9_./-]+$/.test(path)||path.includes('..'))return html`<small class="muted">بدون صورة</small>`;
   const url=CONFIG.storagePublic+'product-media/'+path;

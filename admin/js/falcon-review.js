@@ -2,6 +2,7 @@
 // Owner-only UI. Loads its own lists, so the filters on the orders page never change what is shown here.
 import {orderLabel} from './order-cards.js';
 import {falconBadges} from './falcon-status.js';
+import {showProductPick} from './product-pick.js?rev=20261216-product-pick';
 import {html,icon,render,$,$$,money} from './ui.js';
 
 const BATCH=10,LIMIT=100;
@@ -45,7 +46,8 @@ export function mountFalconShip(root,call){
   function draw(waiting,sent,waitingCapped,sentCapped){
     render(root,html`
       <section class="card stack" data-ship-waiting aria-labelledby="ship-waiting-h">
-        <h3 id="ship-waiting-h">لسه ما اتبعتش (${waiting.length})</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 id="ship-waiting-h">لسه ما اتبعتش (${waiting.length})</h3>
+          ${waiting.length?html`<button type="button" class="btn btn-soft falcon-secondary" data-pick-open>${icon('box')}تجميع حسب المنتج</button>`:''}</div>
         ${waitingCapped?html`<p class="muted">بيظهر أول ${LIMIT} طلب بس. ابعتهم وبعدين حدّث الصفحة.</p>`:''}
         ${waiting.length?html`<div class="stack">${waiting.map(o=>{const p=problems.get(o.public_order_code);return html`
           <label class="card" data-ship-order="${o.public_order_code}" style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start;cursor:pointer;min-height:44px">
@@ -71,6 +73,7 @@ export function mountFalconShip(root,call){
             <span class="row" style="flex-wrap:wrap;gap:6px">${falconBadges(o)}</span>
           </div>`)}</div>`:html`<p class="muted">لسه مفيش شحنات.</p>`}
       </section>`);
+    $('[data-pick-open]',root)?.addEventListener('click',()=>showProductPick(waiting));
     const button=$('[data-send-all]',root),boxes=$$('input[type=checkbox]',root);
     const picked=()=>boxes.filter(b=>b.checked).map(b=>b.value);
     const sync=()=>{
