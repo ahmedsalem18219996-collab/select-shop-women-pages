@@ -23,10 +23,14 @@ export function itemFacts(i){
   for(const name of ['اللون','المقاس'])if(!facts.some(([n])=>n===name))facts.push([name,'غير مسجل']);
   return facts;
 }
+// Only our own product-media paths; anything else has no photo.
+export function photoUrl(item){
+  const path=item?.photo;
+  return typeof path==='string'&&/^media\/[a-zA-Z0-9_./-]+$/.test(path)&&!path.includes('..')?CONFIG.storagePublic+'product-media/'+path:null;
+}
 export function picture(item,eager){
-  const path=item.photo;
-  if(typeof path!=='string'||!/^media\/[a-zA-Z0-9_./-]+$/.test(path)||path.includes('..'))return html`<small class="muted">بدون صورة</small>`;
-  const url=CONFIG.storagePublic+'product-media/'+path;
+  const url=photoUrl(item);
+  if(!url)return html`<small class="muted">بدون صورة</small>`;
   return html`<img src="${url}" width="62" height="76" style="width:62px;height:76px;object-fit:contain;border-radius:9px;background:#fff" alt="${item.generic?'صورة عامة':'صورة المنتج'}" loading="${eager?'eager':'lazy'}" decoding="async" referrerpolicy="no-referrer">`;
 }
 export function itemCard(i,eager=false){

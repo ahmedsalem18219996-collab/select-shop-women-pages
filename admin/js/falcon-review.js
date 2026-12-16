@@ -1,8 +1,8 @@
 // Shipping page: send every confirmed, unsent order to Falcon in one step, and list what was sent.
 // Owner-only UI. Loads its own lists, so the filters on the orders page never change what is shown here.
-import {orderLabel} from './order-cards.js';
+import {itemFacts,orderLabel,photoUrl} from './order-cards.js?rev=20261217-ship-items';
 import {falconBadges} from './falcon-status.js';
-import {showProductPick} from './product-pick.js?rev=20261216-product-pick';
+import {showProductPick} from './product-pick.js?rev=20261217-ship-items';
 import {html,icon,render,$,$$,money} from './ui.js';
 
 const BATCH=10,LIMIT=100,DONE_STAGES=['delivered','return_requested','returned'];
@@ -27,6 +27,33 @@ function checkedRows(result,batch){
   return result.rows;
 }
 const chunks=list=>Array.from({length:Math.ceil(list.length/BATCH)},(_,i)=>list.slice(i*BATCH,i*BATCH+BATCH));
+
+// One row per piece: 56px square photo (or a grey box), name, colour, size and quantity.
+function shipItems(o){
+  const items=Array.isArray(o.card_items)?o.card_items:[];
+  if(!items.length)return '';
+  return html`<span style="display:grid;gap:8px" data-ship-items>${items.map(i=>{
+    const url=photoUrl(i),f=Object.fromEntries(itemFacts(i)),title=i.product_title||i.product_public_code||'منتج';
+    return html`<span data-ship-item style="display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;align-items:center;min-width:0">
+      ${url?html`<button type="button" data-ship-photo="${url}" aria-label="${'تكبير صورة '+title}" style="width:56px;height:56px;padding:0;border:0;border-radius:8px;overflow:hidden;background:var(--surface-2);cursor:zoom-in">
+          <img src="${url}" alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="width:56px;height:56px;object-fit:cover;display:block"></button>`
+        :html`<span role="img" aria-label="بدون صورة" style="width:56px;height:56px;border-radius:8px;background:var(--surface-2);display:grid;place-items:center;color:var(--muted)">${icon('image')}</span>`}
+      <span style="display:grid;gap:2px;min-width:0;line-height:1.5">
+        <span><b>${title}</b> <b class="num" dir="ltr">×${i.quantity}</b></span>
+        <small class="muted">اللون: <bdi>${f['اللون']}</bdi> · المقاس: <bdi>${f['المقاس']}</bdi></small>
+      </span></span>`;})}</span>`;
+}
+function zoomPhoto(url){
+  let d=document.getElementById('women-ship-photo');
+  if(!d){
+    d=document.createElement('dialog');d.id='women-ship-photo';
+    d.style.cssText='padding:0;border:0;border-radius:12px;max-width:min(92vw,560px);background:#fff';
+    d.addEventListener('click',()=>d.close());
+    document.body.append(d);
+  }
+  render(d,html`<img src="${url}" alt="صورة القطعة" referrerpolicy="no-referrer" style="display:block;max-width:100%;max-height:80vh;object-fit:contain"><button type="button" class="btn btn-soft" style="width:100%;min-height:44px">إغلاق</button>`);
+  d.showModal();
+}
 
 export function mountFalconShip(root,call){
   if(!root)return;
@@ -55,6 +82,7 @@ export function mountFalconShip(root,call){
             <input type="checkbox" value="${o.public_order_code}" checked style="width:22px;height:22px;margin-top:2px">
             <span style="display:grid;gap:4px;min-width:0;overflow-wrap:anywhere">
               <span style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><bdi class="code" dir="ltr">${orderLabel(o)}</bdi><b>${o.buyer_name||'طلب بدون اسم'}</b></span>
+              ${shipItems(o)}
               <span class="muted">${[o.delivery_region_label,Number(o.item_quantity)>0?'القطع: '+o.item_quantity:''].filter(Boolean).join(' · ')}</span>
               <b class="num">${money(o.grand_total_minor)}</b>
               ${p?html`<span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="badge warn">اتساب</span><span data-ship-why>${why(p)}</span></span>`:''}
@@ -71,10 +99,13 @@ export function mountFalconShip(root,call){
           <div class="card" data-sent-order="${o.public_order_code}" style="display:grid;gap:6px;min-width:0;overflow-wrap:anywhere">
             <span style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><bdi class="code" dir="ltr">${orderLabel(o)}</bdi><b>${o.buyer_name||'طلب بدون اسم'}</b>
               ${o.falcon.state==='sent'?'':html`<span class="badge warn">نتيجة غير مؤكدة — راجع لوحة فالكون</span>`}</span>
+            ${shipItems(o)}
             <span class="row" style="flex-wrap:wrap;gap:6px">${falconBadges(o)}</span>
           </div>`)}</div>`:html`<p class="muted">لسه مفيش شحنات.</p>`}
       </section>`);
     $('[data-pick-open]',root)?.addEventListener('click',()=>showProductPick(waiting));
+    // preventDefault: the photo sits inside the order's <label>, so a tap must not untick the order.
+    $$('[data-ship-photo]',root).forEach(b=>b.addEventListener('click',e=>{e.preventDefault();zoomPhoto(b.dataset.shipPhoto);}));
     const button=$('[data-send-all]',root),boxes=$$('input[type=checkbox]',root);
     const picked=()=>boxes.filter(b=>b.checked).map(b=>b.value);
     const sync=()=>{
