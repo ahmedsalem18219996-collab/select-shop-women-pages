@@ -60,7 +60,8 @@ test('returns and follow-up filters list only those orders from the server', asy
   await page.getByRole('button', { name: 'محتاج متابعة' }).click();
   await expect(rows(page, mobile)).toHaveCount(1);
   await expect(rows(page, mobile).first()).toContainText('فشل تسليم – كلّم العميلة');
-  expect(ops.filter(o => o.op === 'falcon.followup').map(o => o.args.filter)).toEqual(['returns', 'followup']);
+  // 'sent' is the page-load count for «اترحّل ✓», not a filter click.
+  expect(ops.filter(o => o.op === 'falcon.followup' && o.args.filter !== 'sent').map(o => o.args.filter)).toEqual(['returns', 'followup']);
   await page.getByRole('button', { name: 'كل الطلبات' }).click();
   await expect(rows(page, mobile)).toHaveCount(6);
 });
