@@ -1,12 +1,20 @@
 import { t } from '../i18n.js';
 import { html, render, $, $$, icon, money, toMinor, fmtNum, skRows, sheet, closeLayer, withBusy, done, fail } from '../ui.js';
 import { call } from '../api.js';
+// rev on this import: falcon-review.js changed in this release and Pages caches unversioned modules for 10 minutes.
+import { mountFalconShip } from '../falcon-review.js?rev=20261216-shipping-page';
 
 export default {
   title: () => t('nav.shipping'),
-  async render({ el, can }) {
-    render(el, html`<div class="page">${skRows(4, 70)}</div>`);
-    const edit = can('shipping.manage');
+  async render({ el, can, session }) {
+    const edit = can('shipping.manage'), falcon = session?.role === 'owner' && edit;
+    // Falcon first; the customer shipping-rate settings stay below, folded for the owner.
+    render(el, html`<div class="page"><div class="page-head"><div><h2>${t('shipping.title')}</h2></div></div>
+      ${falcon ? html`<div data-falcon-ship></div>` : ''}
+      <details data-rates-box ${falcon ? '' : 'open'} style="margin-top:14px"><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700">إعدادات أسعار الشحن</summary>
+      <div data-rates>${skRows(4, 70)}</div></details></div>`);
+    if (falcon) mountFalconShip($('[data-falcon-ship]', el), call);
+    const ratesEl = $('[data-rates]', el);
     const load = async () => {
       const r = await call('shipping.get');
       if (r.outcome !== 'ok') { fail(r); return; }
@@ -16,15 +24,9 @@ export default {
         const priority = (g) => g.key === 'cairo' ? 0 : g.key === 'giza' ? 1 : 2;
         return priority(a) - priority(b) || a.label.localeCompare(b.label, 'ar');
       });
-      render(el, html`<div class="page">
-        <div class="page-head"><div><h2>${t('shipping.title')}</h2><p>${t('shipping.subtitle')}</p></div>
+      render(ratesEl, html`<div class="stack">
+        <div class="page-head"><div><p>${t('shipping.subtitle')}</p></div>
           ${edit ? html`<div class="actions"><button class="btn btn-ghost" data-new="region">${icon('plus')}${t('shipping.addRegion')}</button><button class="btn btn-primary" data-new="profile">${icon('plus')}${t('shipping.addProfile')}</button></div>` : ''}</div>
-        ${can('owner') ? html`<section class="card stack" aria-label="ربط شركة الشحن">
-          <div class="card-head"><h3>ربط شركة الشحن</h3><span class="badge">غير متصل</span></div>
-          <p>الربط التلقائي يحتاج تحديد شركة الشحن وتهيئة حسابها على الخادم. لا تضع مفتاح الشركة في المتصفح أو في الشات.</p>
-          <p class="muted">حاليًا، افتح أي طلب مؤكد لطباعة بوليصة المتجر، أو نزّل شيت الشحن من صفحة الطلبات. الطباعة لا تُرسل بيانات لأي شركة.</p>
-          <div><a class="btn btn-ghost" href="#/orders">${icon('truck')}فتح الطلبات</a></div>
-        </section>` : ''}
         <section class="card"><div class="card-head"><h3>${t('shipping.profiles')}</h3></div><div class="list">
           ${profiles.map((p) => html`<div class="row-card" style="grid-template-columns:1fr auto auto"><span class="row-main"><b>${p.name}</b><span class="row-meta"><span class="code">${p.key}</span><span>${fmtNum(p.products)} ${t('shipping.products')}</span></span></span>
             ${p.active ? html`<span class="badge ok">${t('shipping.active')}</span>` : html`<span class="badge">${t('status.hidden')}</span>`}

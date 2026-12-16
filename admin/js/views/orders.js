@@ -6,8 +6,6 @@ import { chooseOrderReason, mountOrderFollowup, mountTodayCalls, snapshotItems }
 import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
-// rev on this import: falcon-review.js changed in this release and Pages caches unversioned modules for 10 minutes.
-import { mountFalconReview } from '../falcon-review.js?rev=20261215-picker-sent';
 import { falconBadges } from '../falcon-status.js';
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
@@ -128,7 +126,7 @@ async function renderList({ el, query, session, can }) {
       ${session?.role === 'owner' ? html`<button type="button" class="btn btn-primary" data-export-shipping>تنزيل شيت الشحن (Excel)</button>` : ''}</div></div>
     ${canRefreshFalcon ? html`<p class="muted" role="status" data-falcon-refresh-status style="font-size:12px"></p>` : ''}
     ${session?.role === 'owner' ? html`<p class="muted" style="font-size:12px">ينزّل الأوردرات المؤكدة حسب الفلتر الحالي (حتى 99 أوردر في كل ملف). الملف فيه بيانات العملاء؛ شاركه مع شركة الشحن فقط.</p>` : ''}
-    ${session?.role === 'owner' && can('shipping.manage') ? html`<section class="card stack" data-falcon-review aria-label="ترحيل لفالكون" style="margin-bottom:14px"></section>` : ''}
+    ${session?.role === 'owner' && can('shipping.manage') ? html`<a class="btn btn-soft falcon-secondary" data-falcon-ship-link href="#/shipping" style="margin-bottom:14px">${icon('truck')}الترحيل لفالكون بقى في صفحة الشحن</a>` : ''}
     <section class="card stack" aria-label="اتصالات النهارده" data-today-calls style="margin-bottom:14px"></section>
     <section class="card" aria-label="خطوات البيع حسب الطلب" style="margin-bottom:14px">
       <b>البيع حسب الطلب — بدون مخزون فعلي</b>
@@ -163,7 +161,6 @@ async function renderList({ el, query, session, can }) {
           String(b.created_at).localeCompare(String(a.created_at)) ||
           String(b.public_order_code).localeCompare(String(a.public_order_code))).slice(0, 100)
       : responses[0].data;
-    mountFalconReview($('[data-falcon-review]', el), rows, call);
     if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${state.falcon ? 'مفيش طلبات هنا دلوقتي' : t('orders.empty')}</b>${state.falcon ? html`<p class="muted">القائمة دي بتتبني من آخر «تحديث حالات فالكون».</p>` : ''}</div>`); return; }
     render(results, html`
       <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:minmax(0,1fr) auto;height:auto" href="#/orders/${o.public_order_code}">

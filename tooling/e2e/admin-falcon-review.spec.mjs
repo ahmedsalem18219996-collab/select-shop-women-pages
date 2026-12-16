@@ -3,70 +3,108 @@ import { test, expect } from '@playwright/test';
 test.use({ bypassCSP: true });
 
 // Mock data only. No shipment is ever created here.
-const order = (i) => ({ public_order_code: `ORD-A23456${70 + i}`, short_no: 1040 + i, buyer_name: `عميلة ${i}`, buyer_phone: '01000000000',
+const order = (i, extra = {}) => ({ public_order_code: `ORD-A23456${70 + i}`, short_no: 1040 + i, buyer_name: `عميلة ${i}`, buyer_phone: '01000000000',
   delivery_region_label: 'القاهرة', created_at: `2026-12-15T09:1${i}:00.000Z`, status: 'confirmed', stage: 'new', status_version: 1,
-  payment_method: 'cod', allowed_transitions: [], grand_total_minor: 86575, item_quantity: 1, items: [] });
-const all = [order(1), order(2)];
+  payment_method: 'cod', allowed_transitions: [], grand_total_minor: 86575, item_quantity: 1, items: [], ...extra });
+const sentFalcon = (n) => ({ state: 'sent', tracking: `FN7010${n}`, trackingUrl: `https://falcon.lg.accuratess.com/track/FN7010${n}`, statusName: 'خارج للتوصيل' });
+const ready = (code) => ({ code, state: 'ready', serviceId: 1, zoneId: 1, subzoneId: 365, revision: 'a'.repeat(64) });
 
-test('review explains a long name and a Falcon refusal instead of "uncertain"', async ({ page }) => {
-  const ops = [];
+// preview(code) -> row; submit(batch) -> rows. Submitted "sent" rows get a shipment, like the server ledger.
+async function mock(page, opts) {
+  const { orders, preview = ready, submit } = opts;
+  const calls = [];
   await page.addInitScript(() => sessionStorage.setItem('wa.session', JSON.stringify({ access_token: 'fixture', expires_at: Date.now() + 3600000, email: 'fixture@example.test' })));
   await page.route('**/*', async route => {
     const req = route.request(); const u = new URL(req.url());
     if (!u.pathname.endsWith('/women-admin/call')) return u.hostname === '127.0.0.1' ? route.continue() : route.abort('blockedbyclient');
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'authorization, apikey, content-type' } });
-    const { op, args } = req.postDataJSON(); ops.push(op);
+    const { op, args } = req.postDataJSON(); calls.push({ op, args });
     const ok = data => ({ outcome: 'ok', data }); let reply = { outcome: 'unknown_operation' };
-    if (op === 'session.get') reply = ok({ role: 'owner', permissions: ['orders.view', 'shipping.manage'] });
-    if (op === 'orders.list') reply = ok(all.filter(o => !args.status || o.status === args.status));
+    if (op === 'session.get') reply = ok({ role: 'owner', permissions: ['orders.view', 'shipping.view', 'shipping.manage'] });
+    if (op === 'shipping.get') reply = ok({ profiles: [], regions: [], rates: [] });
+    if (op === 'orders.list') reply = ok(orders.filter(o => !args.status || o.status === args.status));
     if (op === 'orders.calls_today') reply = ok({ rows: [], hasMore: false });
-    if (op === 'falcon.preview') reply = { outcome: 'ok', dispatchEnabled: true, rows: [
-      { code: args.orders[0].code, state: 'name_too_long', nameLength: 67, maxLength: 50 },
-      { code: args.orders[1].code, state: 'check_required', reason: 'validation', fields: ['recipientName'] }] };
+    if (op === 'falcon.preview') reply = { outcome: 'ok', dispatchEnabled: opts.dispatchEnabled ?? true, rows: args.orders.map(o => preview(o.code)) };
+    if (op === 'falcon.submit') {
+      const rows = submit ? submit(args.orders) : args.orders.map(o => ({ code: o.code, state: 'sent' }));
+      rows.forEach((r, i) => { if (r.state === 'sent') Object.assign(orders.find(o => o.public_order_code === r.code), { falcon: sentFalcon(50 + i) }); });
+      reply = { outcome: 'ok', rows };
+    }
     return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
   });
-  await page.goto('/admin/#/orders', { waitUntil: 'domcontentloaded' });
-  const panel = page.locator('[data-falcon-review]');
-  await panel.getByRole('button', { name: 'اختيار الطلبات المؤكدة' }).click();
-  await panel.getByRole('button', { name: 'تحديد كل اللي لسه ما اترحّلش' }).click();
-  await panel.getByRole('button', { name: 'مراجعة المختار' }).click();
-  await expect(panel).toContainText('الاسم طويل — صلّحه قبل الترحيل');
-  await expect(panel).toContainText('اسم المستلمة 67 حرف، والحد 50');
-  await expect(panel).toContainText('فالكون رفض الشحنة بسبب: اسم المستلمة');
-  await expect(panel).not.toContainText('نتيجة غير مؤكدة');
-  await expect(panel.getByRole('button', { name: 'تأكيد وترحيل المختار' })).toBeDisabled();
-  expect(ops.filter(o => o === 'falcon.submit')).toEqual([]);
+  return calls;
+}
+
+test('shipping page: everything unsent is ticked, one button sends the ready ones and leaves the rest with a reason', async ({ page }) => {
+  const orders = [order(1), order(2), order(3), order(4), order(5, { falcon: sentFalcon(89) })];
+  const [long, nowhere] = [orders[1].public_order_code, orders[2].public_order_code];
+  const calls = await mock(page, { orders, preview: code =>
+    code === long ? { code, state: 'name_too_long', nameLength: 67, maxLength: 50 }
+      : code === nowhere ? { code, state: 'destination_missing', area: 'شمال سيناء' } : ready(code) });
+  let asked = '';
+  page.on('dialog', d => { asked = d.message(); d.accept(); });
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  const waiting = page.locator('[data-ship-waiting]'), sent = page.locator('[data-ship-sent]');
+  await expect(waiting.getByRole('heading')).toHaveText('لسه ما اتبعتش (4)');
+  await expect(sent.getByRole('heading')).toHaveText('اتبعت (1)');
+  await expect(waiting.locator('input[type=checkbox]:checked')).toHaveCount(4);
+  await expect(sent).toContainText('عميلة 5');
+  await expect(sent.getByRole('link', { name: /FN701089/ })).toHaveAttribute('href', 'https://falcon.lg.accuratess.com/track/FN701089');
+  await expect(sent).toContainText('آخر حالة: خارج للتوصيل');
+  // Its own lists: confirmed orders and the latest orders, never the orders-page search or stage filters.
+  expect(calls.filter(c => c.op === 'orders.list').map(c => c.args)).toEqual([{ status: 'confirmed', limit: 100 }, { limit: 100 }]);
+
+  await waiting.getByRole('button', { name: 'ابعت الكل لفالكون (4)' }).click();
+  await expect(waiting).toContainText('اتبعت 2 · اتساب 2.');
+  expect(asked).toBe('هيتبعت 2 طلب لفالكون، ويتساب 2 فيهم مشكلة. متأكد؟');
+  const submits = calls.filter(c => c.op === 'falcon.submit');
+  expect(submits).toHaveLength(1);
+  expect(submits[0].args.confirmed).toBe(true);
+  expect(submits[0].args.orders.map(o => o.code).sort()).toEqual([orders[0].public_order_code, orders[3].public_order_code].sort());
+  expect(submits[0].args.orders.every(o => o.revision === 'a'.repeat(64) && o.subzoneId === 365)).toBe(true);
+  // After the send the page reloads: sent orders move down, the two left behind keep their reason.
+  await expect(waiting.getByRole('heading')).toHaveText('لسه ما اتبعتش (2)');
+  await expect(sent.getByRole('heading')).toHaveText('اتبعت (3)');
+  await expect(waiting.locator(`[data-ship-order="${long}"]`)).toContainText('الاسم طويل: 67 حرف والحد 50');
+  await expect(waiting.locator(`[data-ship-order="${nowhere}"]`)).toContainText('المنطقة مش مربوطة بفالكون: شمال سيناء');
 });
 
-test('sent orders are listed with "مرحل ✓" and tracking, cannot be picked, and the counter splits waiting/sent', async ({ page }) => {
-  const sentOrder = { ...order(3), falcon: { state: 'sent', tracking: 'FN701089', trackingUrl: 'https://falcon.lg.accuratess.com/track/FN701089' } };
-  const list = [order(1), order(2), sentOrder];
-  let previewed = [];
-  await page.addInitScript(() => sessionStorage.setItem('wa.session', JSON.stringify({ access_token: 'fixture', expires_at: Date.now() + 3600000, email: 'fixture@example.test' })));
-  await page.route('**/*', async route => {
-    const req = route.request(); const u = new URL(req.url());
-    if (!u.pathname.endsWith('/women-admin/call')) return u.hostname === '127.0.0.1' ? route.continue() : route.abort('blockedbyclient');
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'authorization, apikey, content-type' } });
-    const { op, args } = req.postDataJSON();
-    const ok = data => ({ outcome: 'ok', data }); let reply = { outcome: 'unknown_operation' };
-    if (op === 'session.get') reply = ok({ role: 'owner', permissions: ['orders.view', 'shipping.manage'] });
-    if (op === 'orders.list') reply = ok(list.filter(o => !args.status || o.status === args.status));
-    if (op === 'orders.calls_today') reply = ok({ rows: [], hasMore: false });
-    if (op === 'falcon.preview') { previewed = args.orders.map(o => o.code); reply = { outcome: 'ok', dispatchEnabled: false, rows: args.orders.map(o => ({ code: o.code, state: 'destination_missing', area: 'القاهرة' })) }; }
-    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
-  });
+test('an uncertain batch stops the send: later batches are never submitted', async ({ page }) => {
+  const orders = Array.from({ length: 12 }, (_, i) => order(i));
+  const calls = await mock(page, { orders, submit: batch => batch.map((o, i) => ({ code: o.code, state: i === 0 ? 'check_required' : 'sent' })) });
+  page.on('dialog', d => d.accept());
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  const waiting = page.locator('[data-ship-waiting]');
+  await waiting.getByRole('button', { name: 'ابعت الكل لفالكون (12)' }).click();
+  await expect(waiting).toContainText('وقفنا عند دفعة نتيجتها مش مؤكدة');
+  expect(calls.filter(c => c.op === 'falcon.preview')).toHaveLength(2);
+  expect(calls.filter(c => c.op === 'falcon.submit')).toHaveLength(1);
+  await expect(waiting).toContainText('نتيجة غير مؤكدة. اتأكد من لوحة فالكون');
+  await expect(waiting).toContainText('متبعتش: وقفنا قبله');
+});
+
+test('nothing is sent when dispatch is off, or when the confirmation is cancelled, or for unticked orders', async ({ page }) => {
+  const orders = [order(1), order(2)];
+  let enabled = false;
+  const calls = await mock(page, { orders, get dispatchEnabled() { return enabled; } });
+  page.on('dialog', d => d.dismiss());
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  const waiting = page.locator('[data-ship-waiting]');
+  await waiting.getByRole('button', { name: 'ابعت الكل لفالكون (2)' }).click();
+  await expect(waiting).toContainText('الإرسال لفالكون متوقف من الإعدادات. متبعتش أي طلب.');
+  enabled = true;
+  await waiting.locator(`input[value="${orders[1].public_order_code}"]`).uncheck();
+  await waiting.getByRole('button', { name: 'ابعت المختار لفالكون (1)' }).click();
+  await expect(waiting).toContainText('اتلغى. متبعتش أي طلب.');
+  expect(calls.filter(c => c.op === 'falcon.preview').at(-1).args.orders).toEqual([{ code: orders[0].public_order_code }]);
+  expect(calls.filter(c => c.op === 'falcon.submit')).toEqual([]);
+});
+
+test('the orders page has no Falcon panel, only a link to the shipping page', async ({ page }) => {
+  await mock(page, { orders: [order(1)] });
   await page.goto('/admin/#/orders', { waitUntil: 'domcontentloaded' });
-  const panel = page.locator('[data-falcon-review]');
-  await expect(panel).toContainText('مستني الترحيل: 2 · اترحّل: 1');
-  await panel.getByRole('button', { name: 'اختيار الطلبات المؤكدة' }).click();
-  await expect(panel).toContainText('مرحل ✓');
-  await expect(panel).toContainText('FN701089');
-  await expect(panel.locator(`input[value="${sentOrder.public_order_code}"]`)).toBeDisabled();
-  await panel.getByRole('button', { name: 'تحديد كل اللي لسه ما اترحّلش' }).click();
-  await expect(panel).toContainText('المختار: 2 من 2');
-  await expect(panel.locator(`input[value="${sentOrder.public_order_code}"]`)).not.toBeChecked();
-  await panel.getByRole('button', { name: 'مراجعة المختار' }).click();
-  await expect(panel).toContainText('محتاج تحديد منطقة');
-  expect([...previewed].sort()).toEqual([order(1).public_order_code, order(2).public_order_code].sort());
-  await expect(panel.locator(`input[value="${sentOrder.public_order_code}"]`)).toBeDisabled();
+  await expect(page.locator('[data-falcon-ship-link]')).toHaveAttribute('href', '#/shipping');
+  await expect(page.getByRole('button', { name: /ابعت|ترحيل المختار|مراجعة المختار/ })).toHaveCount(0);
+  await page.locator('[data-falcon-ship-link]').click();
+  await expect(page.locator('[data-ship-waiting]')).toBeVisible();
 });
