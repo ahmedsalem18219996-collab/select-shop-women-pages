@@ -2,7 +2,7 @@ import { t } from '../i18n.js';
 import { html, render, $, $$, icon, money, toMinor, fmtNum, skRows, sheet, closeLayer, withBusy, done, fail } from '../ui.js';
 import { call } from '../api.js';
 // rev on this import: falcon-review.js changed in this release and Pages caches unversioned modules for 10 minutes.
-import { mountFalconShip } from '../falcon-review.js?rev=20261216-product-pick';
+import { mountFalconShip } from '../falcon-review.js?rev=20261217-ship-items';
 
 export default {
   title: () => t('nav.shipping'),

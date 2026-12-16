@@ -153,3 +153,30 @@ test('delivered, return-requested and returned orders are not waiting: not liste
   expect(calls.filter(c => c.op === 'falcon.preview').flatMap(c => c.args.orders.map(o => o.code))).toEqual([orders[0].public_order_code]);
   expect(calls.filter(c => c.op === 'falcon.submit').flatMap(c => c.args.orders.map(o => o.code))).toEqual([orders[0].public_order_code]);
 });
+
+test('every order card lists its pieces: 56px photo or a grey box, name, colour, size, quantity; tapping a photo zooms without unticking', async ({ page }) => {
+  const line = (code, title, colour, size, quantity, photo = `media/p/${code}.webp`) => ({ product_public_code: code, product_title: title, quantity, photo,
+    option_selections: [{ name: 'اللون', value: colour }, { name: 'المقاس', value: size }] });
+  const orders = [order(1, { card_items: [line('SS-1', 'بدلة بالون', 'أسود', 'L', 2), line('SS-2', 'بلوزة كتان', 'أبيض', 'M', 1, null)] }),
+    order(2, { falcon: sentFalcon(7), card_items: [line('SS-3', 'فستان', 'أحمر', 'S', 1)] })];
+  await mock(page, { orders });
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  const card = page.locator('[data-ship-order="ORD-A2345671"]');
+  const items = card.locator('[data-ship-item]');
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText('بدلة بالون');
+  await expect(items.nth(0)).toContainText('×2');
+  await expect(items.nth(0)).toContainText('اللون: أسود · المقاس: L');
+  const img = items.nth(0).locator('img');
+  await expect(img).toHaveAttribute('src', /product-media\/media\/p\/SS-1\.webp$/);
+  await expect(img).toHaveAttribute('loading', 'lazy');
+  expect(await img.evaluate(e => [getComputedStyle(e).objectFit, e.getBoundingClientRect().width, e.getBoundingClientRect().height])).toEqual(['cover', 56, 56]);
+  await expect(items.nth(1).getByRole('img', { name: 'بدون صورة' })).toBeVisible();
+  await expect(items.nth(1)).toContainText('اللون: أبيض · المقاس: M');
+  await expect(page.locator('[data-sent-order="ORD-A2345672"] [data-ship-item]')).toContainText('فستان');
+  await items.nth(0).getByRole('button', { name: 'تكبير صورة بدلة بالون' }).click();
+  await expect(page.locator('#women-ship-photo')).toBeVisible();
+  await expect(card.locator('input[type=checkbox]')).toBeChecked();
+  await page.locator('#women-ship-photo').getByRole('button', { name: 'إغلاق' }).click();
+  await expect(page.locator('#women-ship-photo')).toBeHidden();
+});
