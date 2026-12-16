@@ -5,7 +5,7 @@ import {falconBadges} from './falcon-status.js';
 import {showProductPick} from './product-pick.js?rev=20261216-product-pick';
 import {html,icon,render,$,$$,money} from './ui.js';
 
-const BATCH=10,LIMIT=100;
+const BATCH=10,LIMIT=100,DONE_STAGES=['delivered','return_requested','returned'];
 const fieldLabel={recipientName:'اسم المستلمة',recipientAddress:'العنوان',recipientMobile:'الموبايل',recipientZoneId:'المنطقة',recipientSubzoneId:'المنطقة الفرعية',price:'مبلغ التحصيل',refNumber:'رقم الأوردر',serviceId:'الخدمة'};
 // Why an order was left behind, in words, from the server's state, reason and field names (never Falcon's raw text).
 export function why(r){
@@ -38,7 +38,8 @@ export function mountFalconShip(root,call){
     if(open?.outcome!=='ok'||recent?.outcome!=='ok'||!Array.isArray(open.data)||!Array.isArray(recent.data)){
       render(root,html`<p class="err" role="alert">تعذر تحميل الطلبات. حدّث الصفحة.</p>`);return;
     }
-    const waiting=open.data.filter(o=>o.public_order_code&&!o.falcon);
+    // Owner rule 2026-12-16: an order already delivered or coming back is never waiting to ship.
+    const waiting=open.data.filter(o=>o.public_order_code&&!o.falcon&&!DONE_STAGES.includes(o.stage));
     const seen=new Set(),sent=[...open.data,...recent.data].filter(o=>o.falcon&&o.public_order_code&&!seen.has(o.public_order_code)&&seen.add(o.public_order_code));
     // shortcut: lists stop at 100 orders (server cap); say so instead of hiding the rest. Page through them if the shop outgrows it.
     draw(waiting,sent,open.data.length>=LIMIT,recent.data.length>=LIMIT);

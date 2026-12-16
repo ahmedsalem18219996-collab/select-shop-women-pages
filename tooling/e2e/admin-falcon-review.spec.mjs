@@ -135,3 +135,21 @@ test('group by product: colour × size with counts and order links; print has on
   await expect(pick).toHaveCount(0);
   expect(calls.filter(c => c.op.startsWith('falcon.'))).toEqual([]);
 });
+
+test('delivered, return-requested and returned orders are not waiting: not listed, not sent, not in the pick list', async ({ page }) => {
+  const item = { product_public_code: 'SS-1', product_title: 'بدلة بالون', quantity: 1, option_selections: [] };
+  const orders = [order(1, { card_items: [item] }), ...['delivered', 'return_requested', 'returned'].map((stage, i) => order(2 + i, { stage, card_items: [item] }))];
+  const calls = await mock(page, { orders });
+  page.on('dialog', d => d.accept());
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  const waiting = page.locator('[data-ship-waiting]');
+  await expect(waiting.getByRole('heading')).toHaveText('لسه ما اتبعتش (1)');
+  await expect(waiting.locator('[data-ship-order]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'تجميع حسب المنتج' }).click();
+  await expect(page.locator('#women-product-pick')).toContainText('طلبات لسه ما اتبعتش: 1 طلب · 1 قطعة');
+  await page.locator('#women-product-pick').getByRole('button', { name: 'إغلاق' }).click();
+  await waiting.getByRole('button', { name: 'ابعت الكل لفالكون (1)' }).click();
+  await expect(waiting).toContainText('اتبعت 1.');
+  expect(calls.filter(c => c.op === 'falcon.preview').flatMap(c => c.args.orders.map(o => o.code))).toEqual([orders[0].public_order_code]);
+  expect(calls.filter(c => c.op === 'falcon.submit').flatMap(c => c.args.orders.map(o => o.code))).toEqual([orders[0].public_order_code]);
+});
