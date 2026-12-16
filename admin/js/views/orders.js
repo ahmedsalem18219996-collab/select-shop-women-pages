@@ -283,7 +283,10 @@ function mountReturnFinance(section, code) {
 async function renderDetail(ctx, code) {
   const { el, can } = ctx;
   render(el, html`<div class="page">${skRows(1, 80)}${skRows(2, 200)}</div>`);
-  const r = await call('orders.get', { code });
+  const owner = ctx.session?.role === 'owner';
+  // Owner only: is this order in the trash? (trash_list is Owner-only on the server too)
+  const [r, inTrash] = await Promise.all([call('orders.get', { code }),
+    owner ? call('orders.trash_list', { code }).then((t) => t.outcome === 'ok' && t.data?.length > 0) : false]);
   if (r.outcome !== 'ok') { r.outcome === 'not_found' ? render(el, html`<div class="empty">${icon('cart')}<b>${t('err.notFound')}</b><a class="btn btn-ghost" href="#/orders">${t('app.back')}</a></div>`) : fail(r); return; }
   const { order: o, fulfillment: f, fulfillment_events: ev = [], activity } = r.data;
   const reload = () => renderDetail(ctx, code);
@@ -301,7 +304,9 @@ async function renderDetail(ctx, code) {
         ${slip ? html`<button type="button" class="btn btn-ghost" data-shipping-slip>${icon('truck')}بوليصة الشحن</button>` : ''}
         ${(o.allowed_transitions || []).includes('confirmed') ? html`<button class="btn btn-primary" data-to="confirmed">${icon('check')}${t('orders.confirm')}</button>` : ''}
         ${(o.allowed_transitions || []).includes('cancelled') && (!stage || stage === 'preparing') ? html`<button class="btn btn-danger" data-to="cancelled">${t('orders.cancel')}</button>` : ''}
-        ${ctx.session?.role === 'owner' ? html`<button type="button" class="btn btn-ghost" data-trash>${icon('trash')}حذف</button>` : ''}</div>` : ''}</div>
+        ${owner && !inTrash ? html`<button type="button" class="btn btn-ghost" data-trash>${icon('trash')}حذف</button>` : ''}</div>` : ''}</div>
+    ${inTrash ? html`<div class="card row" role="status" data-trashed-banner style="justify-content:space-between;flex-wrap:wrap;gap:10px;border-color:var(--danger);background:var(--danger-bg)">
+      <b>${icon('trash')}الطلب ده محذوف</b><button type="button" class="btn btn-soft" data-restore-here style="min-height:44px">${icon('refresh')}استرجاع</button></div>` : ''}
     <div class="editor"><div class="stack">
       <section class="card stack" aria-label="تأكيد المكالمة" data-order-followup></section>
       ${o.status === 'pending' ? html`<section class="card stack" aria-label="مراجعة طلب جديد حسب الطلب">
@@ -366,6 +371,10 @@ async function renderDetail(ctx, code) {
     const res = await withBusy(b, () => call('orders.transition', args));
     if (res.outcome === 'changed') { done(); reload(); } else { fail(res); if (res.outcome === 'conflict') reload(); }
   }));
+  $('[data-restore-here]', el)?.addEventListener('click', async (e) => {
+    const res = await withBusy(e.currentTarget, () => call('orders.restore', { code }));
+    if (res.outcome === 'restored') { done('اترجع الطلب'); reload(); } else trashFail(res);
+  });
   $('[data-trash]', el)?.addEventListener('click', async (e) => {
     const b = e.currentTarget;
     if (o.falcon) { island('error', SENT_TO_FALCON); return; }

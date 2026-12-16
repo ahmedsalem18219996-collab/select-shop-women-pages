@@ -34,7 +34,7 @@ async function mock(page, { role = 'owner', staleGet = false } = {}) {
     if (op === 'orders.trash') reply = role !== 'owner' ? { outcome: 'forbidden' } : o.falcon ? { outcome: 'falcon_dispatched' }
       : trash.has(o.public_order_code) ? { outcome: 'already_trashed' } : (trash.set(o.public_order_code, args.reason ?? null), { outcome: 'trashed' });
     if (op === 'orders.restore') reply = trash.delete(o.public_order_code) ? { outcome: 'restored' } : { outcome: 'not_trashed' };
-    if (op === 'orders.trash_list') reply = ok([...trash].map(([code, reason]) => ({ ...orders.find(x => x.public_order_code === code), deleted_at: new Date(Date.now() - 3600000).toISOString(), reason })));
+    if (op === 'orders.trash_list') reply = ok([...trash].filter(([c]) => !args.code || c === args.code).map(([code, reason]) => ({ ...orders.find(x => x.public_order_code === code), deleted_at: new Date(Date.now() - 3600000).toISOString(), reason })));
     return route.fulfill({ status: reply.outcome === 'ok' || ['trashed', 'restored'].includes(reply.outcome) ? 200 : 409, contentType: 'application/json',
       headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
   });
@@ -107,11 +107,30 @@ test('the server refusal is shown when the page did not know the order was sent'
 });
 
 test('staff see neither the delete button nor the trash tab', async ({ page }) => {
-  await mock(page, { role: 'staff' });
+  const { calls } = await mock(page, { role: 'staff' });
   await page.goto('/admin/#/orders', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-falcon-filter="unsent"]')).toBeVisible();
   await expect(page.locator('[data-status="trash"]')).toHaveCount(0);
   await page.goto('/admin/#/orders/ORD-A2345671', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h2.code')).toContainText('#1041');
   await expect(page.getByRole('button', { name: 'حذف' })).toHaveCount(0);
+  await expect(page.locator('[data-trashed-banner]')).toHaveCount(0);
+  expect(calls.filter(c => c.op === 'orders.trash_list')).toEqual([]);
+});
+
+test('a deleted order opened from an old link shows «الطلب ده محذوف» with «استرجاع» (owner only)', async ({ page }) => {
+  const { calls, trash } = await mock(page);
+  trash.set('ORD-A2345672', null);
+  await page.goto('/admin/#/orders/ORD-A2345672', { waitUntil: 'domcontentloaded' });
+  const banner = page.locator('[data-trashed-banner]');
+  await expect(banner).toContainText('الطلب ده محذوف');
+  await expect(page.locator('[data-trash]')).toHaveCount(0);
+  await banner.getByRole('button', { name: 'استرجاع' }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'حذف' })).toBeVisible();
+  expect(calls.filter(c => c.op === 'orders.restore').map(c => c.args)).toEqual([{ code: 'ORD-A2345672' }]);
+  // An order that is not deleted shows no banner.
+  await page.goto('/admin/#/orders/ORD-A2345671', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h2.code')).toContainText('#1041');
+  await expect(page.locator('[data-trashed-banner]')).toHaveCount(0);
 });
