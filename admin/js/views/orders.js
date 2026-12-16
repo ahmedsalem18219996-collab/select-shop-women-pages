@@ -1,12 +1,17 @@
 import { orderLabel, itemCard, itemCards, illustratedLines, itemFacts } from '../order-cards.js';
 import { t } from '../i18n.js';
-import { html, render, $, $$, icon, money, fmtNum, ago, date, statusBadge, skRows, confirmDialog, withBusy, done, fail, debounce, toMinor } from '../ui.js';
+import { html, render, $, $$, icon, money, fmtNum, ago, date, statusBadge, skRows, confirmDialog, withBusy, done, fail, debounce, toMinor, sheet, closeLayer, island } from '../ui.js';
 import { call } from '../api.js';
 import { chooseOrderReason, mountOrderFollowup, mountTodayCalls, snapshotItems } from '../order-followup.js';
 import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
 import { falconBadges } from '../falcon-status.js';
+import { isWaitingForFalcon } from '../falcon-waiting.mjs?rev=20261217-trash';
+
+const SENT_TO_FALCON = 'الطلب ده اترحّل لفالكون؛ الغيه عندهم الأول';
+const TRASH_MESSAGES = { falcon_dispatched: SENT_TO_FALCON, already_trashed: 'الطلب ده محذوف بالفعل.', not_trashed: 'الطلب ده مش في المحذوفة.' };
+const trashFail = (r) => TRASH_MESSAGES[r?.outcome] ? island('error', TRASH_MESSAGES[r.outcome]) : fail(r);
 
 const STAGES = ['preparing', 'shipped', 'delivered'];
 const NEXT = { null: ['preparing'], preparing: ['shipped'], shipped: ['delivered', 'returned'], delivered: ['return_requested'], return_requested: ['returned', 'delivered'] };
@@ -42,7 +47,7 @@ async function exportShippingCsv(button, state) {
   try {
     // Existing privileged API caps lists to 100. Never silently export a partial batch.
     const result = await call('orders.list', {
-      status: (state.status === 'active' ? 'confirmed' : (state.status || 'confirmed')), q: state.q || null, stage: state.stage || null, limit: 100
+      status: (['active', 'trash'].includes(state.status) ? 'confirmed' : (state.status || 'confirmed')), q: state.q || null, stage: state.stage || null, limit: 100
     });
     if (result.outcome !== 'ok' || !Array.isArray(result.data)) { fail(result); return; }
     if (result.data.length >= 100) {
@@ -134,9 +139,10 @@ async function renderList({ el, query, session, can }) {
     </section>
     <div class="toolbar"><label class="searchbox"><span class="sr">${t('app.search')}</span>${icon('search')}<input class="input" id="q" type="search" value="${state.q}" placeholder="رقم الطلب أو الاسم أو الموبايل" autocomplete="off"></label>
       <div class="chips" role="group" aria-label="${t('products.status')}" style="justify-content:flex-end">
-        ${['active', '', 'pending', 'confirmed', 'cancelled'].map((s) => html`<button class="chip" data-status="${s}" aria-pressed="${state.status === s}">${s === 'active' ? 'الجارية' : s ? t('status.' + s) : t('app.all')}</button>`)}</div></div>
+        ${['active', '', 'pending', 'confirmed', 'cancelled'].map((s) => html`<button class="chip" data-status="${s}" aria-pressed="${state.status === s}">${s === 'active' ? 'الجارية' : s ? t('status.' + s) : t('app.all')}</button>`)}
+        ${session?.role === 'owner' ? html`<button class="chip" data-status="trash" aria-pressed="${state.status === 'trash'}">${icon('trash')}المحذوفة</button>` : ''}</div></div>
     <div class="chips" role="group" aria-label="${t('orders.stageFilter')}">${['', 'none', 'preparing', 'shipped', 'delivered', 'return_requested', 'returned'].map((s) => html`<button class="chip" data-stage="${s}" aria-pressed="${state.stage === s}">${s ? t('stage.' + s) : t('orders.stageFilter')}</button>`)}</div>
-    <div class="chips" role="group" aria-label="متابعة فالكون">${[['', 'كل الطلبات'], ['returns', 'المرتجعات'], ['followup', 'محتاج متابعة']].map(([f, label]) => html`<button class="chip" data-falcon-filter="${f}" aria-pressed="${state.falcon === f}">${label}</button>`)}</div>
+    <div class="chips" role="group" aria-label="متابعة فالكون">${[['', 'كل الطلبات'], ['returns', 'المرتجعات'], ['followup', 'محتاج متابعة'], ['sent', 'اترحّل ✓'], ['unsent', 'مستني يترحّل']].map(([f, label]) => html`<button class="chip" data-falcon-filter="${f}" aria-pressed="${state.falcon === f}">${label}${f === 'sent' || f === 'unsent' ? html`<span data-falcon-count="${f}"></span>` : ''}</button>`)}</div>
     <div id="results">${skRows(6)}</div></div>`);
   $('[data-export-shipping]', el)?.addEventListener('click',e=>exportShippingCsv(e.currentTarget,state));
   void mountTodayCalls($('[data-today-calls]', el), { canManage: can('orders.manage'), call });
@@ -147,7 +153,11 @@ async function renderList({ el, query, session, can }) {
     // Active view queries both states independently; cancelled history stays available via its tab.
     // We never delete, mutate, or silently count cancelled tests as active customer orders.
     // Falcon follow-up lists come from the shipment ledger, not from order status or stage.
-    const responses = state.falcon ? [await call('falcon.followup', { filter: state.falcon })]
+    // «مستني يترحّل» is the Shipping page's «لسه ما اتبعتش»: same list call, same isWaitingForFalcon.
+    const trash = state.status === 'trash';
+    const responses = trash ? [await call('orders.trash_list', {})]
+      : state.falcon === 'unsent' ? [await call('orders.list', { status: 'confirmed', limit: 100 })]
+      : state.falcon ? [await call('falcon.followup', { filter: state.falcon })]
       : state.status === 'active'
       ? await Promise.all(['pending', 'confirmed'].map(status => call('orders.list', {
           q: state.q || null, status, stage: state.stage || null
@@ -156,11 +166,13 @@ async function renderList({ el, query, session, can }) {
     if (request !== lastLoad) return;
     const error = responses.find(r => r.outcome !== 'ok' || !Array.isArray(r.data));
     if (error) { fail(error); return; }
-    const rows = state.falcon ? responses[0].data : state.status === 'active'
+    const rows = trash ? responses[0].data : state.falcon === 'unsent' ? responses[0].data.filter(isWaitingForFalcon)
+      : state.falcon ? responses[0].data : state.status === 'active'
       ? responses.flatMap(r => r.data).sort((a, b) =>
           String(b.created_at).localeCompare(String(a.created_at)) ||
           String(b.public_order_code).localeCompare(String(a.public_order_code))).slice(0, 100)
       : responses[0].data;
+    if (trash) { renderTrash(rows); return; }
     if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${state.falcon ? 'مفيش طلبات هنا دلوقتي' : t('orders.empty')}</b>${state.falcon ? html`<p class="muted">القائمة دي بتتبني من آخر «تحديث حالات فالكون».</p>` : ''}</div>`); return; }
     render(results, html`
       <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:minmax(0,1fr) auto;height:auto" href="#/orders/${o.public_order_code}">
@@ -171,6 +183,27 @@ async function renderList({ el, query, session, can }) {
           <td>${o.buyer_name}<br><small class="muted ltr">${o.buyer_phone}</small></td><td>${o.delivery_region_label}</td><td style="min-width:225px">${o.card_items?.length?itemCards(o):fmtNum(o.item_quantity)}</td>
           <td class="num"><b>${money(o.grand_total_minor)}</b></td><td>${statusBadge(o.status)}</td><td>${o.stage ? statusBadge(o.stage) : o.falcon ? '' : html`<span class="muted">—</span>`}${o.falcon ? html`<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:4px">${falconBadges(o)}</div>` : ''}</td>
           <td class="muted">${ago(o.created_at)}</td></tr>`)}</tbody></table></div>`);
+  };
+  // Trash tab: deleted orders with a restore button each (Owner only; the server checks too).
+  const renderTrash = (rows) => {
+    if (!rows.length) { render(results, html`<div class="empty">${icon('trash')}<b>مفيش طلبات محذوفة</b></div>`); return; }
+    render(results, html`<div class="stack">${rows.map((o) => html`<div class="card" data-trash-order="${o.public_order_code}" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center">
+      <span style="display:grid;gap:4px;min-width:0;overflow-wrap:anywhere">
+        <span class="row" style="flex-wrap:wrap;gap:8px"><bdi class="code">${orderLabel(o)}</bdi><b>${o.buyer_name}</b>${statusBadge(o.status)}</span>
+        <span class="muted">${money(o.grand_total_minor)} · اتحذف ${ago(o.deleted_at)}${o.reason ? ' · ' + o.reason : ''}</span>
+      </span>
+      <button type="button" class="btn btn-soft" data-restore="${o.public_order_code}" style="min-height:44px">${icon('refresh')}استرجاع</button></div>`)}</div>`);
+    $$('[data-restore]', results).forEach((b) => b.addEventListener('click', async () => {
+      const r = await withBusy(b, () => call('orders.restore', { code: b.dataset.restore }));
+      if (r.outcome === 'restored') { done('اترجع الطلب'); load(); counts(); } else trashFail(r);
+    }));
+  };
+  // Counts on «اترحّل ✓» and «مستني يترحّل» (server lists cap at 100).
+  const counts = async () => {
+    const [sent, open] = await Promise.all([call('falcon.followup', { filter: 'sent' }), call('orders.list', { status: 'confirmed', limit: 100 })]);
+    const show = (k, n, more) => { const s = $(`[data-falcon-count="${k}"]`, el); if (s) s.textContent = n == null ? '' : ` (${fmtNum(n)}${more ? '+' : ''})`; };
+    show('sent', sent.outcome === 'ok' && Array.isArray(sent.data) ? sent.data.length : null, sent.truncated);
+    show('unsent', open.outcome === 'ok' && Array.isArray(open.data) ? open.data.filter(isWaitingForFalcon).length : null, open.data?.length >= 100);
   };
   $('#q', el).addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); load(); }, 350));
   $$('[data-status]', el).forEach((b) => b.addEventListener('click', () => { state.status = b.dataset.status; $$('[data-status]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); load(); }));
@@ -196,6 +229,7 @@ async function renderList({ el, query, session, can }) {
       (r.errors?.length ? ` · أخطاء من فالكون: ${errs(r.errors)}` : '');
     load();
   });
+  void counts();
   await load();
 }
 
@@ -266,7 +300,8 @@ async function renderDetail(ctx, code) {
       ${can('orders.manage') ? html`<div class="actions">
         ${slip ? html`<button type="button" class="btn btn-ghost" data-shipping-slip>${icon('truck')}بوليصة الشحن</button>` : ''}
         ${(o.allowed_transitions || []).includes('confirmed') ? html`<button class="btn btn-primary" data-to="confirmed">${icon('check')}${t('orders.confirm')}</button>` : ''}
-        ${(o.allowed_transitions || []).includes('cancelled') && (!stage || stage === 'preparing') ? html`<button class="btn btn-danger" data-to="cancelled">${t('orders.cancel')}</button>` : ''}</div>` : ''}</div>
+        ${(o.allowed_transitions || []).includes('cancelled') && (!stage || stage === 'preparing') ? html`<button class="btn btn-danger" data-to="cancelled">${t('orders.cancel')}</button>` : ''}
+        ${ctx.session?.role === 'owner' ? html`<button type="button" class="btn btn-ghost" data-trash>${icon('trash')}حذف</button>` : ''}</div>` : ''}</div>
     <div class="editor"><div class="stack">
       <section class="card stack" aria-label="تأكيد المكالمة" data-order-followup></section>
       ${o.status === 'pending' ? html`<section class="card stack" aria-label="مراجعة طلب جديد حسب الطلب">
@@ -331,6 +366,22 @@ async function renderDetail(ctx, code) {
     const res = await withBusy(b, () => call('orders.transition', args));
     if (res.outcome === 'changed') { done(); reload(); } else { fail(res); if (res.outcome === 'conflict') reload(); }
   }));
+  $('[data-trash]', el)?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    if (o.falcon) { island('error', SENT_TO_FALCON); return; }
+    const reason = await new Promise((resolve) => {
+      const box = sheet({ title: 'حذف الطلب',
+        body: html`<p style="margin:0">هيتشال الطلب <bdi class="code">${orderLabel(o)}</bdi> للعميلة <b>${o.buyer_name}</b> من كل القوائم والعدادات. مش هيتمسح، وتقدر ترجّعه من «المحذوفة».</p>
+          <label class="field"><span>السبب (اختياري)</span><textarea class="textarea" id="trash-reason" rows="2" maxlength="300"></textarea></label>`,
+        foot: html`<button class="btn btn-ghost" data-no>${t('app.cancel')}</button><button class="btn btn-danger" data-yes>حذف</button>` });
+      $('[data-no]', box).onclick = () => { closeLayer(); resolve(null); };
+      $('[data-yes]', box).onclick = () => { const v = $('#trash-reason', box).value.trim(); closeLayer(); resolve(v); };
+      $$('[data-close]', document.getElementById('layer')).forEach((x) => x.addEventListener('click', () => resolve(null)));
+    });
+    if (reason === null || !b.isConnected) return;
+    const res = await withBusy(b, () => call('orders.trash', { code, ...(reason ? { reason } : {}) }));
+    if (res.outcome === 'trashed') { done('اتحذف الطلب'); location.hash = '#/orders'; } else trashFail(res);
+  });
   $('#ff', el)?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
