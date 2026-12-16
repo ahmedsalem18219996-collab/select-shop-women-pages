@@ -106,7 +106,8 @@ test('Falcon buttons: refresh is an outline button, busy while reading, and 44px
   });
   const button = page.locator('[data-falcon-refresh]');
   await expect(button).toHaveClass(/falcon-secondary/);
-  expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  // Round: a fractional page offset can report 43.99999 for a 44px min-height.
+  expect(Math.round((await button.boundingBox()).height)).toBeGreaterThanOrEqual(44);
   await button.click();
   await expect(button).toHaveAttribute('aria-busy', 'true');
   await expect(button).toContainText('جاري التنفيذ…');

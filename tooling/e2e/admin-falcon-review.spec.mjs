@@ -108,3 +108,48 @@ test('the orders page has no Falcon panel, only a link to the shipping page', as
   await page.locator('[data-falcon-ship-link]').click();
   await expect(page.locator('[data-ship-waiting]')).toBeVisible();
 });
+
+test('group by product: colour × size with counts and order links; print has only products, quantities and order numbers', async ({ page }) => {
+  const line = (code, title, colour, size, quantity) => ({ product_public_code: code, product_title: title, quantity, photo: `media/p/${code}.webp`,
+    option_selections: [{ name: 'اللون', value: colour }, { name: 'المقاس', value: size }] });
+  const orders = [order(3, { card_items: [line('SS-1', 'بدلة بالون', 'أسود', 'L', 1)] }), order(4, { card_items: [line('SS-1', 'بدلة بالون', 'أسود', 'L', 2), line('SS-2', 'بلوزة', 'أبيض', 'M', 1)] }),
+    order(5, { falcon: sentFalcon(89), card_items: [line('SS-9', 'منتج مترحّل', 'أحمر', 'S', 1)] })];
+  const calls = await mock(page, { orders });
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'تجميع حسب المنتج' }).click();
+  const pick = page.locator('#women-product-pick');
+  await expect(pick).toContainText('طلبات لسه ما اتبعتش: 2 طلب · 4 قطعة');
+  const balloon = pick.locator('[data-pick-product="SS-1"]');
+  await expect(balloon).toContainText('الإجمالي: 3 قطعة');
+  await expect(balloon.locator('[data-pick-variant]')).toHaveText([/أسود × L\s*3/]);
+  await expect(balloon.getByRole('link', { name: '#1043' })).toHaveAttribute('href', '#/orders/ORD-A2345673');
+  await expect(balloon.getByRole('link', { name: '#1044' })).toHaveAttribute('href', '#/orders/ORD-A2345674');
+  await expect(pick).not.toContainText('منتج مترحّل');
+  await expect(pick).not.toContainText('عميلة');
+  await page.emulateMedia({ media: 'print' });
+  await expect(pick.locator('img').first()).toBeHidden();
+  await expect(pick.getByRole('button', { name: 'طباعة' })).toBeHidden();
+  await expect(balloon).toContainText('#1043، #1044');
+  await page.emulateMedia({ media: 'screen' });
+  await pick.getByRole('button', { name: 'إغلاق' }).click();
+  await expect(pick).toHaveCount(0);
+  expect(calls.filter(c => c.op.startsWith('falcon.'))).toEqual([]);
+});
+
+test('delivered, return-requested and returned orders are not waiting: not listed, not sent, not in the pick list', async ({ page }) => {
+  const item = { product_public_code: 'SS-1', product_title: 'بدلة بالون', quantity: 1, option_selections: [] };
+  const orders = [order(1, { card_items: [item] }), ...['delivered', 'return_requested', 'returned'].map((stage, i) => order(2 + i, { stage, card_items: [item] }))];
+  const calls = await mock(page, { orders });
+  page.on('dialog', d => d.accept());
+  await page.goto('/admin/#/shipping', { waitUntil: 'domcontentloaded' });
+  const waiting = page.locator('[data-ship-waiting]');
+  await expect(waiting.getByRole('heading')).toHaveText('لسه ما اتبعتش (1)');
+  await expect(waiting.locator('[data-ship-order]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'تجميع حسب المنتج' }).click();
+  await expect(page.locator('#women-product-pick')).toContainText('طلبات لسه ما اتبعتش: 1 طلب · 1 قطعة');
+  await page.locator('#women-product-pick').getByRole('button', { name: 'إغلاق' }).click();
+  await waiting.getByRole('button', { name: 'ابعت الكل لفالكون (1)' }).click();
+  await expect(waiting).toContainText('اتبعت 1.');
+  expect(calls.filter(c => c.op === 'falcon.preview').flatMap(c => c.args.orders.map(o => o.code))).toEqual([orders[0].public_order_code]);
+  expect(calls.filter(c => c.op === 'falcon.submit').flatMap(c => c.args.orders.map(o => o.code))).toEqual([orders[0].public_order_code]);
+});
