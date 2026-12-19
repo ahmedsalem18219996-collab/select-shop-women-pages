@@ -7,7 +7,8 @@ import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
 import { falconBadges } from '../falcon-status.js';
-import { isWaitingForFalcon } from '../falcon-waiting.mjs?rev=20261219-falcon-reasons';
+import { isWaitingForFalcon } from '../falcon-waiting.mjs?rev=20261219-quick-confirm';
+import { canQuickConfirm, quickConfirmArgs } from '../quick-confirm.mjs?rev=20261219-quick-confirm';
 
 const SENT_TO_FALCON = 'الطلب ده اترحّل لفالكون؛ الغيه عندهم الأول';
 const TRASH_MESSAGES = { falcon_dispatched: SENT_TO_FALCON, already_trashed: 'الطلب ده محذوف بالفعل.', not_trashed: 'الطلب ده مش في المحذوفة.' };
@@ -147,7 +148,7 @@ async function renderList({ el, query, session, can }) {
   $('[data-export-shipping]', el)?.addEventListener('click',e=>exportShippingCsv(e.currentTarget,state));
   void mountTodayCalls($('[data-today-calls]', el), { canManage: can('orders.manage'), call });
   const results = $('#results', el);
-  let lastLoad = 0;
+  let lastLoad = 0, shown = new Map();
   const load = async () => {
     const request = ++lastLoad;
     // Active view queries both states independently; cancelled history stays available via its tab.
@@ -173,17 +174,48 @@ async function renderList({ el, query, session, can }) {
           String(b.public_order_code).localeCompare(String(a.public_order_code))).slice(0, 100)
       : responses[0].data;
     if (trash) { renderTrash(rows); return; }
+    shown = new Map(rows.map((o) => [o.public_order_code, o]));
     if (!rows.length) { render(results, html`<div class="empty">${icon('cart')}<b>${state.falcon ? 'مفيش طلبات هنا دلوقتي' : t('orders.empty')}</b>${state.falcon ? html`<p class="muted">القائمة دي بتتبني من آخر «تحديث حالات فالكون».</p>` : ''}</div>`); return; }
     render(results, html`
       <div class="list mobile-only">${rows.map((o, k) => html`<a class="row-card" style="--k:${k};grid-template-columns:minmax(0,1fr) auto;height:auto" href="#/orders/${o.public_order_code}">
         <span class="row-main"><b>${o.buyer_name}</b><span class="row-meta"><bdi class="code">${orderLabel(o)}</bdi><span>${o.delivery_region_label}</span><span>${ago(o.created_at)}</span></span></span>
-        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span>${o.falcon ? html`<span class="row" style="grid-column:1/-1;flex-wrap:wrap;gap:6px">${falconBadges(o, { link: false })}</span>` : ''}<span style="grid-column:1/-1;min-width:0">${itemCards(o)}</span></a>`)}</div>
+        <span class="row-end"><b class="num">${money(o.grand_total_minor)}</b>${statusBadge(o.status)}${o.stage ? statusBadge(o.stage) : ''}</span>${o.falcon ? html`<span class="row" style="grid-column:1/-1;flex-wrap:wrap;gap:6px">${falconBadges(o, { link: false })}</span>` : ''}<span style="grid-column:1/-1;min-width:0">${itemCards(o)}</span>${quickButton(o, 'grid-column:1/-1;')}</a>`)}</div>
       <div class="table-wrap desk-only"><table class="t"><thead><tr><th>#</th><th>${t('orders.customer')}</th><th>${t('orders.region')}</th><th>${t('orders.items')}</th><th>${t('orders.total')}</th><th>${t('products.status')}</th><th>${t('orders.fulfillment')}</th><th></th></tr></thead>
         <tbody>${rows.map((o) => html`<tr><td><a class="rowlink code" href="#/orders/${o.public_order_code}"><bdi>${orderLabel(o)}</bdi></a></td>
           <td>${o.buyer_name}<br><small class="muted ltr">${o.buyer_phone}</small></td><td>${o.delivery_region_label}</td><td style="min-width:225px">${o.card_items?.length?itemCards(o):fmtNum(o.item_quantity)}</td>
           <td class="num"><b>${money(o.grand_total_minor)}</b></td><td>${statusBadge(o.status)}</td><td>${o.stage ? statusBadge(o.stage) : o.falcon ? '' : html`<span class="muted">—</span>`}${o.falcon ? html`<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:4px">${falconBadges(o)}</div>` : ''}</td>
-          <td class="muted">${ago(o.created_at)}</td></tr>`)}</tbody></table></div>`);
+          <td class="muted">${ago(o.created_at)}${canQuickConfirm(o, can) ? html`<br>${quickButton(o, 'margin-top:6px;')}` : ''}</td></tr>`)}</tbody></table></div>`);
   };
+  const quickButton = (o, style) => canQuickConfirm(o, can)
+    ? html`<button type="button" class="btn btn-primary btn-sm" data-quick-confirm="${o.public_order_code}" style="${style}min-height:44px">${t('app.confirm')}</button>` : '';
+  // «تأكيد» on a pending card. The card is a link, so the click must not open the order.
+  // Same orders.transition as the order page (target confirmed, the row's status_version); nothing else.
+  results.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-quick-confirm]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const o = shown.get(b.dataset.quickConfirm);
+    if (!canQuickConfirm(o, can) || b.disabled) return;
+    const yes = await new Promise((resolve) => {
+      const box = sheet({ title: 'تأكيد الطلب ' + orderLabel(o),
+        body: html`<div class="stack" data-quick-confirm-sheet><span class="row" style="flex-wrap:wrap;gap:8px"><bdi class="code">${orderLabel(o)}</bdi><span>${o.delivery_region_label}</span></span>
+          <span style="display:block;min-width:0">${itemCards(o)}</span>
+          <span class="row" style="justify-content:space-between"><span>${t('orders.total')}</span><b class="num">${money(o.grand_total_minor)}</b></span></div>`,
+        foot: html`<button class="btn btn-ghost" data-no>${t('app.cancel')}</button><button class="btn btn-primary" data-yes>${t('app.confirm')}</button>` });
+      $('[data-no]', box).onclick = () => { closeLayer(); resolve(false); };
+      $('[data-yes]', box).onclick = () => { closeLayer(); resolve(true); };
+      $$('[data-close]', document.getElementById('layer')).forEach((x) => x.addEventListener('click', () => resolve(false)));
+    });
+    if (!yes || !b.isConnected) return;
+    const res = await withBusy(b, () => call('orders.transition', quickConfirmArgs(o)));
+    if (res.outcome === 'changed') done('اتأكد الطلب ' + orderLabel(o));
+    else if (res.outcome === 'conflict') island('error', 'الطلب ده اتغيّر من مكان تاني. القايمة اتحدثت، راجعه وأكّد تاني.');
+    else { fail(res); return; }
+    // Refresh in place: the list re-renders without a skeleton and the scroll position is kept.
+    const y = window.scrollY;
+    await load(); counts();
+    window.scrollTo(0, y);
+  });
   // Trash tab: deleted orders with a restore button each (Owner only; the server checks too).
   const renderTrash = (rows) => {
     if (!rows.length) { render(results, html`<div class="empty">${icon('trash')}<b>مفيش طلبات محذوفة</b></div>`); return; }

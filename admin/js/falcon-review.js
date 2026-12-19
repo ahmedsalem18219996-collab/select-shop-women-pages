@@ -1,10 +1,10 @@
 // Shipping page: send every confirmed, unsent order to Falcon in one step, and list what was sent.
 // Owner-only UI. Loads its own lists, so the filters on the orders page never change what is shown here.
-import {itemFacts,orderLabel,photoUrl} from './order-cards.js?rev=20261219-falcon-reasons';
+import {itemFacts,orderLabel,photoUrl} from './order-cards.js?rev=20261219-quick-confirm';
 import {falconBadges} from './falcon-status.js';
-import {showProductPick} from './product-pick.js?rev=20261219-falcon-reasons';
+import {showProductPick} from './product-pick.js?rev=20261219-quick-confirm';
 import {html,icon,render,$,$$,money} from './ui.js';
-import {isWaitingForFalcon,ineligibleWhy} from './falcon-waiting.mjs?rev=20261219-falcon-reasons';
+import {isWaitingForFalcon,ineligibleWhy} from './falcon-waiting.mjs?rev=20261219-quick-confirm';
 
 const BATCH=10,LIMIT=100;
 const fieldLabel={recipientName:'اسم المستلمة',recipientAddress:'العنوان',recipientMobile:'الموبايل',recipientZoneId:'المنطقة',recipientSubzoneId:'المنطقة الفرعية',price:'مبلغ التحصيل',refNumber:'رقم الأوردر',serviceId:'الخدمة'};
