@@ -1,10 +1,10 @@
 // Shipping page: send every confirmed, unsent order to Falcon in one step, and list what was sent.
 // Owner-only UI. Loads its own lists, so the filters on the orders page never change what is shown here.
-import {itemFacts,orderLabel,photoUrl} from './order-cards.js?rev=20261217-trash';
+import {itemFacts,orderLabel,photoUrl} from './order-cards.js?rev=20261219-falcon-reasons';
 import {falconBadges} from './falcon-status.js';
-import {showProductPick} from './product-pick.js?rev=20261217-trash';
+import {showProductPick} from './product-pick.js?rev=20261219-falcon-reasons';
 import {html,icon,render,$,$$,money} from './ui.js';
-import {isWaitingForFalcon} from './falcon-waiting.mjs?rev=20261217-trash';
+import {isWaitingForFalcon,ineligibleWhy} from './falcon-waiting.mjs?rev=20261219-falcon-reasons';
 
 const BATCH=10,LIMIT=100;
 const fieldLabel={recipientName:'اسم المستلمة',recipientAddress:'العنوان',recipientMobile:'الموبايل',recipientZoneId:'المنطقة',recipientSubzoneId:'المنطقة الفرعية',price:'مبلغ التحصيل',refNumber:'رقم الأوردر',serviceId:'الخدمة'};
@@ -13,7 +13,7 @@ export function why(r){
   if(r.state==='name_too_long')return 'الاسم طويل: '+r.nameLength+' حرف والحد '+r.maxLength+'. غالبًا العنوان مكتوب في خانة الاسم.';
   if(r.state==='destination_missing')return 'المنطقة مش مربوطة بفالكون'+(r.area?': '+r.area:'')+'.';
   if(r.state==='changed')return 'الطلب اتغيّر أثناء الإرسال. اضغط ابعت تاني.';
-  if(r.state==='ineligible')return 'الطلب مش مؤكد.';
+  if(r.state==='ineligible')return ineligibleWhy(r);
   if(r.state==='already_sent')return 'اتبعت قبل كده.';
   if(r.state==='not_attempted')return 'متبعتش: وقفنا قبله بسبب نتيجة غير مؤكدة.';
   if(r.state==='check_required'&&r.reason==='validation')return 'فالكون رفض الشحنة بسبب: '+((Array.isArray(r.fields)?r.fields:[]).map(f=>fieldLabel[f]||f).join('، ')||'بيانات غير مقبولة')+'.';

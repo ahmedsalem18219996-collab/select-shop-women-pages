@@ -7,7 +7,7 @@ import { activityLine } from './dashboard.js';
 import { shippingSlipData } from '../shipping-slip-data.mjs';
 import { showShippingSlip } from '../shipping-slip.js';
 import { falconBadges } from '../falcon-status.js';
-import { isWaitingForFalcon } from '../falcon-waiting.mjs?rev=20261217-trash';
+import { isWaitingForFalcon } from '../falcon-waiting.mjs?rev=20261219-falcon-reasons';
 
 const SENT_TO_FALCON = 'الطلب ده اترحّل لفالكون؛ الغيه عندهم الأول';
 const TRASH_MESSAGES = { falcon_dispatched: SENT_TO_FALCON, already_trashed: 'الطلب ده محذوف بالفعل.', not_trashed: 'الطلب ده مش في المحذوفة.' };
