@@ -59,15 +59,17 @@ window.__womenScript = (src, max, idle) => {
   // Unknown parameters keep the Pixel off.
   const permitted = new Set(marketing);
   if ([...new URLSearchParams(location.search).keys()].some(k => !permitted.has(k))) return;
-  const pixelId = "992616030526349";
+  // Two datasets: the store's own pixel and the dataset the running SS-1118 ad reads.
+  // Every event goes to each pixel exactly once, through trackSingle with the same eventID;
+  // `track` is never used because it fans out to every initialised pixel and would double-count.
+  const pixelIds = ["992616030526349", "2340966920011001"];
   const fbq = window.fbq = window.fbq || function () {
     fbq.callMethod ? fbq.callMethod.apply(fbq, arguments) : fbq.queue.push(arguments);
   };
   if (!window._fbq) window._fbq = fbq;
   fbq.push = fbq; fbq.loaded = true; fbq.version = "2.0"; fbq.queue = fbq.queue || [];
-  fbq("set", "autoConfig", false, pixelId);
-  fbq("init", pixelId);
-  fbq("trackSingle", pixelId, "PageView");
+  for (const id of pixelIds) { fbq("set", "autoConfig", false, id); fbq("init", id); }
+  for (const id of pixelIds) fbq("trackSingle", id, "PageView");
   window.womenMetaEvent = function (name, fields, eventId) {
     try {
       if (!["ViewContent","AddToCart","InitiateCheckout","Lead"].includes(name)) return; // Purchase: server only
@@ -77,7 +79,8 @@ window.__womenScript = (src, max, idle) => {
         content_ids:items.map(i=>i.item_id),
         contents:items.map(i=>({id:i.item_id,quantity:Number.isInteger(i.quantity)&&i.quantity>0?i.quantity:1}))};
       if (Number.isFinite(fields.value) && fields.value >= 0) params.value=fields.value;
-      fbq("trackSingle", pixelId, name, params, eventId ? {eventID:eventId} : {});
+      const opts = eventId ? {eventID:eventId} : {};
+      for (const id of pixelIds) fbq("trackSingle", id, name, params, opts);
     } catch { /* never interrupt checkout */ }
   };
   window.__womenScript("https://connect.facebook.net/en_US/fbevents.js", 1000); // by 1 s: short visits keep their PageView
